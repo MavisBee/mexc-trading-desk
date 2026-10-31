@@ -26,6 +26,7 @@ test('dashboard authentication, CSRF, settings isolation, request limits and act
     assert.equal(response.status,200);assert.ok(!JSON.stringify(state).includes(app.bootstrap));
     assert.equal((await post('/api/settings',{},auth)).status,403);
     const headers={...auth,'X-Dashboard-Token':state.token};
+    assert.equal((await post('/api/action',{action:'live'},headers)).status,409);
     assert.equal((await post('/api/settings',{BOT_DRY_RUN:'false'},headers)).status,400);
     assert.equal((await post('/api/settings',{MEXC_API_KEY:'must-not-be-saved'},headers)).status,400);
     assert.equal((await post('/api/settings',{RISK_MAX_POSITION_USDT:'2.5'},headers)).status,200);

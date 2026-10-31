@@ -6,6 +6,7 @@ import {spawn,type ChildProcess} from 'node:child_process';
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {Store} from './storage';
 import {loadSettings,saveSettings} from './runtime-settings';
+import {liveReadiness} from './readiness';
 export {validateSettings} from './runtime-settings';
 
 function equal(a:string,b:string){const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);}
@@ -59,7 +60,7 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
         if(!session||session.expires<Date.now()){sessions.delete(id);json(401,{error:'Open the desk using Start Trading Desk.cmd to sign in locally.'});return;}
         if(req.url==='/api/state'&&req.method==='GET'){
           const events=store.db.prepare('SELECT time,kind,payload FROM events ORDER BY id DESC LIMIT 80').all().map(r=>({time:r.time,kind:r.kind,payload:JSON.parse(String(r.payload))}));
-          json(200,{token:session.csrf,busy,task,lastResult,settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
+          json(200,{token:session.csrf,busy,task,lastResult,readiness:liveReadiness(store.get('latestDiagnostic')),funding:{status:'blocked',message:'No money movement recommended yet: available funds, open orders and positions are not fully reconciled. Keep funds where they are while using demo mode.'},settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
         }
         if(req.method!=='POST'){json(405,{error:'Method not allowed'});return;}
         if(req.headers.origin!==origin||typeof req.headers['x-dashboard-token']!=='string'||!equal(req.headers['x-dashboard-token'],session.csrf)){json(403,{error:'Invalid session request'});return;}
@@ -68,6 +69,7 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
         if(req.url==='/api/settings'){if(busy)throw Error('Stop the paper bot before saving settings');const saved=saveSettings(input,dir);store.event('settings_updated',saved);}
         else if(req.url==='/api/action'){
           if(Object.keys(input).length!==1||typeof input.action!=='string')throw Error('Invalid action');
+          if(input.action==='live'){json(409,{error:'Live trading is not implemented safely yet.',readiness:liveReadiness(store.get('latestDiagnostic'))});return;}
           if(input.action==='stop'){child?.kill();}else launch(input.action);
         }else{json(404,{error:'Not found'});return;}
         json(200,{ok:true});return;
@@ -82,6 +84,13 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
   return {server,port,bootstrap,dir};
 }
 export function startDashboard(){const app=createDashboard();
+  app.server.once('error',(error:NodeJS.ErrnoException)=>{
+    if(error.code==='EADDRINUSE'&&process.argv.includes('--open')){
+      console.log('The desk is already running. Opening its local sign-in shortcut.');
+      spawn('explorer.exe',[resolve(app.dir,'Open Trading Desk.url')],{windowsHide:true,stdio:'ignore'}).on('error',()=>console.error('Open data/Open Trading Desk.url manually.'));
+      app.server.emit('close');
+    }else{console.error('Dashboard could not start: local port unavailable.');app.server.emit('close');process.exitCode=1;}
+  });
   const stop=()=>{app.server.close();app.server.closeAllConnections();};process.once('SIGINT',stop);process.once('SIGTERM',stop);
   app.server.listen(app.port,'127.0.0.1',()=>{
     const url='http://127.0.0.1:'+app.port+'/#access='+app.bootstrap;
