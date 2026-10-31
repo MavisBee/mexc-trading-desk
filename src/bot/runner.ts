@@ -8,7 +8,12 @@ import { PaperBroker } from './paper';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { Store } from '../storage';
 import { dailyGuard, riskDay, type DailyState } from '../risk/daily';
+import {acquireProcessLock} from '../process-lock';
 export async function runBotLoop() {
+    const release=acquireProcessLock('paper-bot');
+    try {await runBotSession();} finally {release();}
+}
+async function runBotSession() {
     if (!/^[A-Z0-9]+_USDT$/.test(mexcEnv.symbol))
         throw Error('Use a symbol such as BTC_USDT');
     if ((process.env.BOT_STRATEGY ?? 'ma-cross') !== 'ma-cross')

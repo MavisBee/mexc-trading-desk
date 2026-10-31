@@ -1,5 +1,7 @@
 # MEXC paper trading bot
 
+**Current release:** Start with [the local app guide](docs/START-HERE.md) and [security controls](SECURITY.md). Authenticated dashboard, read-only balances, synthetic combined-market loss tests and isolated own-wallet transfer simulation are available. Real orders and real transfers remain disabled. Earlier phase notes below describe the original paper runner; the separate synthetic demo includes fees, slippage and funding. Future policy permits only own-wallet USDT spot/futures routing, never withdrawals or transfers to others.
+
 First-stage implementation of the supplied brief, based on Signal-Execution-Labs/mexc-future-agent (MIT). This version runs on public MEXC data and cannot place real orders. No API credentials are needed or sent.
 
 ## Run on Windows

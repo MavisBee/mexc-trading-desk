@@ -2,6 +2,8 @@ import 'dotenv/config';
 import { ReadOnlyMexc, checkPermissions } from './api/read-only';
 import { valuePortfolio } from './risk/portfolio';
 import { Store } from './storage';
+import {assessAccountRisk,type AccountRiskState} from './risk/account-wide';
+import {loadSettings} from './runtime-settings';
 async function main() {
     const client = new ReadOnlyMexc();
     const report: Record<string, unknown> = { time: new Date().toISOString(), mode: 'read-only', realOrdersEnabled: false };
@@ -22,9 +24,20 @@ async function main() {
             report.valuationError = e instanceof Error ? e.message : 'Valuation failed';
         }
     }
-    report.dexConfigured = Boolean(process.env.DEX_CHAIN_ID?.trim() && process.env.DEX_TOKEN_ADDRESS?.trim());
+    const settings=loadSettings();
+    report.dexConfigured = Boolean(settings.DEX_CHAIN_ID && settings.DEX_TOKEN_ADDRESS);
     const store = new Store();
     try {
+        if(report.portfolio){
+            const now=Date.now();
+            const risk=assessAccountRisk(store.get<AccountRiskState>('accountRiskMonitor'),{
+                time:now,equity:(report.portfolio as {equityUsdt:number}).equityUsdt,
+                complete:false,reconciled:false,flat:false,
+                permissionsSafe:Boolean((report.permissions as {safe?:boolean;ipRestricted?:boolean})?.safe&&(report.permissions as {ipRestricted?:boolean})?.ipRestricted)
+            });
+            store.put('accountRiskMonitor',risk.state);
+            report.accountRisk={...risk,mode:'READ-ONLY MONITOR',note:'Baseline is the first observed account equity. Whole-account coverage and cash-flow reconciliation are not complete. No real-order enforcement.'};
+        }
         store.event('read_only_diagnostic', report);
         store.put('latestDiagnostic', report);
     }

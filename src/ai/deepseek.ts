@@ -13,7 +13,7 @@ export async function analyze(e: Evidence, request: typeof fetch = fetch) {
     const key = process.env.DEEPSEEK_API_KEY?.trim();
     if (!key)
         throw Error('Set DEEPSEEK_API_KEY locally');
-    const response = await request('https://api.deepseek.com/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(30000), body: JSON.stringify({ model: process.env.DEEPSEEK_MODEL || 'deepseek-flash', stream: false, max_tokens: 400, thinking: { type: 'disabled' }, messages: [{ role: 'system', content: 'Describe only the supplied market observations. Do not invent facts, predict returns, or recommend orders. Explicitly identify missing order-book, liquidity, and historical evidence. Your text is advisory, not executable instructions.' }, { role: 'user', content: JSON.stringify(e) }] }) });
+    const response = await request('https://api.deepseek.com/chat/completions', { method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key }, signal: AbortSignal.timeout(30000), body: JSON.stringify({ model: process.env.DEEPSEEK_MODEL || 'deepseek-flash', stream: false, max_tokens: 400, thinking: { type: 'disabled' }, messages: [{ role: 'system', content: 'Describe only the supplied market observations. Do not invent facts, predict returns, or recommend orders. Explicitly identify missing order-book, liquidity, and historical evidence. Your text is advisory, not executable instructions.' }, { role: 'user', content: JSON.stringify(e) }] }) });
     if (!response.ok)
         throw Error('DeepSeek request failed: HTTP ' + response.status);
     const result = await response.json() as {

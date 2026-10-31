@@ -1,5 +1,7 @@
 # Northstar trading desk
 
+The launcher now signs you in using a local access key. Sessions expire after eight hours; reopen the launcher-created data/Open Trading Desk.url if needed. The **Run demo** action tests a synthetic spot/futures loss scenario with fees and restart persistence. This does not place exchange demo or real orders. See docs/START-HERE.md for current transfer scope.
+
 Double-click **Start Trading Desk.cmd** to build and open http://127.0.0.1:4317 in your browser, without Codex. Keep its terminal open. Alternatively run `npm.cmd run dashboard`.
 
 The dashboard separates real MEXC balance snapshots from paper equity. Refresh balances, start/stop the paper loop, run one tick, inspect activity, or request a paid DeepSeek analysis. Analysis requires an observation less than two minutes old.

@@ -1,5 +1,7 @@
 # Local key setup and current scope
 
+**Updated transfer policy:** Own-wallet USDT SPOT↔FUTURES routing is authorized for future implementation. It is simulation-only today; leave transfer-write disabled until the live adapter and reconciliation are completed. Withdrawals and transfers to others remain prohibited. See docs/START-HERE.md for current scope; earlier setup notes below retain the present key restrictions.
+
 1. MEXC: sign in at https://www.mexc.com/user/openapi . Create a dedicated bot key, named for this project. Enable account/balance/order queries. For eventual live use enable Spot trading and Futures trading only. Futures permission requires applicable KYC/eligibility. Do not enable withdrawals or transfers. Restrict IP addresses and trading pairs where available. A stable server IP is needed for reliable IP restrictions; this machine's IP has not been inspected.
 2. DeepSeek: sign in at https://platform.deepseek.com/api_keys and create a dedicated API key. Existing API credit is billed when calling the service. Enter it locally, never in chat.
 3. Edit .env locally: MEXC_API_KEY, MEXC_API_SECRET, DEEPSEEK_API_KEY. Never commit this file. Current paper code deliberately does not use MEXC private credentials. DeepSeek calls use only DEEPSEEK_API_KEY and public observations.

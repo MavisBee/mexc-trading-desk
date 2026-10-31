@@ -1,50 +1,94 @@
 import 'dotenv/config';
-import {createServer} from 'node:http';
-import {readFileSync,writeFileSync,renameSync} from 'node:fs';
-import {resolve} from 'node:path';
-import {spawn, type ChildProcess} from 'node:child_process';
-import {randomBytes} from 'node:crypto';
+import {createServer, type IncomingMessage} from 'node:http';
+import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
+import {join,resolve} from 'node:path';
+import {spawn,type ChildProcess} from 'node:child_process';
+import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {Store} from './storage';
-const port=4317,origin='http://127.0.0.1:'+port,token=randomBytes(32).toString('hex');
-const store=new Store();let child:ChildProcess|undefined;let task='',lastResult='',busy=false;
-const permitted=['BOT_POLL_INTERVAL_MS','RISK_MAX_POSITION_USDT','RISK_RISK_PERCENT','DEX_CHAIN_ID','DEX_TOKEN_ADDRESS'];
-export function validateSettings(data:Record<string,unknown>){
- if(!data||typeof data!=='object'||Object.keys(data).some(k=>!permitted.includes(k)))throw Error('Unknown setting');
- const out:Record<string,string>={};for(const [k,v]of Object.entries(data)){
- const s=String(v).trim();if(s.length>180||/[\r\n#]/.test(s))throw Error('Invalid setting');
- if(k==='BOT_POLL_INTERVAL_MS'&&(!Number.isInteger(Number(s))||Number(s)<5000||Number(s)>300000))throw Error('Poll interval must be 5000–300000 ms');
- if(k==='RISK_MAX_POSITION_USDT'&&(!Number.isFinite(Number(s))||Number(s)<=0||Number(s)>5))throw Error('Paper position cap must be above 0 and at most 5 USDT');
- if(k==='RISK_RISK_PERCENT'&&(!Number.isFinite(Number(s))||Number(s)<0.1||Number(s)>100))throw Error('Allocation must be 0.1–100 percent');
- if(k.startsWith('DEX_')&&s&&!/^[a-zA-Z0-9_-]+$/.test(s))throw Error('Invalid DEX identity');out[k]=s;
- }return out;
+import {loadSettings,saveSettings} from './runtime-settings';
+export {validateSettings} from './runtime-settings';
+
+function equal(a:string,b:string){const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);}
+function accessKey(dir:string){mkdirSync(dir,{recursive:true});const file=join(dir,'dashboard-access.key');
+  if(!existsSync(file)){try{writeFileSync(file,randomBytes(32).toString('hex'),{flag:'wx',mode:0o600});}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}}
+  const key=readFileSync(file,'utf8').trim();if(!/^[a-f0-9]{64}$/.test(key))throw Error('Invalid local dashboard access key');return key;
 }
-function settings(){const env=readFileSync('.env','utf8');const values:Record<string,string>={};for(const k of permitted)values[k]=env.match(new RegExp('^'+k+'=(.*)$','m'))?.[1]?.trim()??'';return values;}
-function launch(action:string){if(busy)throw Error('A task is already running');
- const commands:Record<string,string[]>={refresh:['dist/doctor-run.js'],tick:['dist/bot-run.js','--once'],start:['dist/bot-run.js'],analyze:['dist/analyze-run.js']};
- if(!commands[action])throw Error('Unknown action');busy=true;task=action;lastResult='';
- child=spawn(process.execPath,commands[action],{cwd:process.cwd(),env:{...process.env,BOT_DRY_RUN:'true'},windowsHide:true,stdio:'ignore'});
- child.once('error',()=>{busy=false;child=undefined;lastResult='Task could not start';});
- child.once('exit',code=>{busy=false;child=undefined;lastResult=code===0?'Completed':code===null?'Stopped':'Task failed; check connection settings or data freshness';});
+async function body(req:IncomingMessage){
+  if(!req.headers['content-type']?.startsWith('application/json'))throw Error('JSON content type required');
+  let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>4096)throw Error('Request too large');}
+  const value=JSON.parse(raw||'{}');if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid request body');return value;
 }
-function snapshot(){const events=store.db.prepare('SELECT time,kind,payload FROM events ORDER BY id DESC LIMIT 80').all().map(r=>({time:r.time,kind:r.kind,payload:JSON.parse(String(r.payload))}));
- return {token,busy,task,lastResult,settings:settings(),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,events};}
-export function startDashboard(){const server=createServer(async(req,res)=>{
- res.setHeader('Cache-Control','no-store');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
- const json=(code:number,value:unknown)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
- if(req.headers.host!=='127.0.0.1:'+port){json(403,{error:'Use the local dashboard address'});return;}
- if(req.method==='GET'&&req.url==='/api/state'){json(200,snapshot());return;}
- if(req.method==='POST'&&req.url?.startsWith('/api/')){
- if(req.headers.origin!==origin||req.headers['x-dashboard-token']!==token){json(403,{error:'Invalid session'});return;}
- try{let raw='';for await(const part of req){raw+=part;if(raw.length>4096)throw Error('Request too large');}const data=JSON.parse(raw||'{}');
- if(req.url==='/api/settings'){if(busy)throw Error('Stop the paper bot before saving settings');const updates=validateSettings(data);const merged={...settings(),...updates};if(Boolean(merged.DEX_CHAIN_ID)!==Boolean(merged.DEX_TOKEN_ADDRESS))throw Error('Set both DEX fields, or leave both blank');
- let env=readFileSync('.env','utf8');for(const[k,v]of Object.entries(updates)){const pattern=new RegExp('^'+k+'=.*$','m');env=pattern.test(env)?env.replace(pattern,k+'='+v):env+'\n'+k+'='+v;}
- writeFileSync('.env.tmp',env);renameSync('.env.tmp','.env');for(const[k,v]of Object.entries(updates))process.env[k]=v;store.event('settings_updated',updates);
- }else if(req.url==='/api/action'){if(data.action==='stop'){child?.kill();}else launch(data.action);}else{json(404,{error:'Not found'});return;}json(200,{ok:true});
- }catch(e){json(400,{error:e instanceof Error?e.message:'Request failed'});}return;}
- const paths:Record<string,[string,string]>={'/':['web/index.html','text/html'],'/app.js':['web/app.js','text/javascript'],'/style.css':['web/style.css','text/css']};
- const file=paths[req.url||''];if(req.method!=='GET'||!file){json(404,{error:'Not found'});return;}res.writeHead(200,{'Content-Type':file[1]});res.end(readFileSync(resolve(file[0])));
- });server.on('close',()=>{child?.kill();store.close();});
- process.once('SIGINT',()=>{child?.kill();server.close();});
- process.once('SIGTERM',()=>{child?.kill();server.close();});
- server.listen(port,'127.0.0.1',()=>console.log('Trading desk: '+origin));return server;}
+const commands:Record<string,string[]>={refresh:['dist/doctor-run.js'],tick:['dist/bot-run.js','--once'],start:['dist/bot-run.js'],analyze:['dist/analyze-run.js'],demo:['dist/demo-run.js']};
+export function createDashboard(options:{port?:number;dir?:string;webDir?:string;launch?: (action:string)=>void}={}){
+  const port=options.port??4317,dir=options.dir??'data';const bootstrap=accessKey(dir),store=new Store(join(dir,'bot.sqlite'));
+  const sessions=new Map<string,{csrf:string;expires:number;writes:number[]}>();let attempts:number[]=[];
+  let child:ChildProcess|undefined,busy=false,task='',lastResult='';const lastLaunch=new Map<string,number>();
+  function launch(action:string){
+    if(!Object.hasOwn(commands,action))throw Error('Unknown action');
+    if(busy)throw Error('A task is already running');
+    if(Date.now()-(lastLaunch.get(action)??0)<5000)throw Error('Wait five seconds before repeating this action');
+    lastLaunch.set(action,Date.now());
+    if(options.launch){options.launch(action);return;}
+    busy=true;task=action;lastResult='';
+    try{const proc=spawn(process.execPath,commands[action],{cwd:process.cwd(),env:{...process.env,...loadSettings(dir),BOT_DRY_RUN:'true'},windowsHide:true,stdio:'ignore'});child=proc;
+      const finish=(message:string)=>{if(child===proc){busy=false;child=undefined;lastResult=message;}};
+      proc.once('error',()=>finish('Task could not start'));
+      proc.once('exit',code=>finish(code===0?'Completed':code===null?'Stopped':'Task failed; check settings or data freshness'));
+    }catch{busy=false;child=undefined;throw Error('Task could not start');}
+  }
+  const server=createServer(async(req,res)=>{
+    const address=server.address();const actualPort=typeof address==='object'&&address?address.port:port;
+    const origin='http://127.0.0.1:'+actualPort;
+    const json=(code:number,value:unknown)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
+    res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');
+    res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
+    res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
+    if(req.headers.host!=='127.0.0.1:'+actualPort||req.headers['sec-fetch-site']==='cross-site'){json(403,{error:'Local requests only'});return;}
+    try{
+      if(req.url==='/api/login'&&req.method==='POST'){
+        if(req.headers.origin!==origin){json(403,{error:'Invalid origin'});return;}
+        attempts=attempts.filter(t=>Date.now()-t<60000);if(attempts.length>=5){json(429,{error:'Too many login attempts. Wait one minute.'});return;}attempts.push(Date.now());
+        const input=await body(req);if(typeof input.key!=='string'||!equal(input.key,bootstrap)){json(401,{error:'Invalid local access key'});return;}
+        for(const[id,s]of sessions)if(s.expires<Date.now())sessions.delete(id);
+        if(sessions.size>=16)sessions.delete(sessions.keys().next().value!);
+        const id=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex');sessions.set(id,{csrf,expires:Date.now()+8*3600000,writes:[]});
+        res.setHeader('Set-Cookie','desk_session='+id+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800');json(200,{ok:true});return;
+      }
+      const id=req.headers.cookie?.match(/(?:^|;\s*)desk_session=([a-f0-9]{64})(?:;|$)/)?.[1]??'';const session=sessions.get(id);
+      if(req.url?.startsWith('/api/')){
+        if(!session||session.expires<Date.now()){sessions.delete(id);json(401,{error:'Open the desk using Start Trading Desk.cmd to sign in locally.'});return;}
+        if(req.url==='/api/state'&&req.method==='GET'){
+          const events=store.db.prepare('SELECT time,kind,payload FROM events ORDER BY id DESC LIMIT 80').all().map(r=>({time:r.time,kind:r.kind,payload:JSON.parse(String(r.payload))}));
+          json(200,{token:session.csrf,busy,task,lastResult,settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
+        }
+        if(req.method!=='POST'){json(405,{error:'Method not allowed'});return;}
+        if(req.headers.origin!==origin||typeof req.headers['x-dashboard-token']!=='string'||!equal(req.headers['x-dashboard-token'],session.csrf)){json(403,{error:'Invalid session request'});return;}
+        session.writes=session.writes.filter(t=>Date.now()-t<60000);if(session.writes.length>=30){json(429,{error:'Too many requests'});return;}session.writes.push(Date.now());
+        const input=await body(req);
+        if(req.url==='/api/settings'){if(busy)throw Error('Stop the paper bot before saving settings');const saved=saveSettings(input,dir);store.event('settings_updated',saved);}
+        else if(req.url==='/api/action'){
+          if(Object.keys(input).length!==1||typeof input.action!=='string')throw Error('Invalid action');
+          if(input.action==='stop'){child?.kill();}else launch(input.action);
+        }else{json(404,{error:'Not found'});return;}
+        json(200,{ok:true});return;
+      }
+      const paths:Record<string,[string,string]>={'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
+      if(req.method!=='GET'||!Object.hasOwn(paths,req.url??'')){json(404,{error:'Not found'});return;}
+      const file=paths[req.url!];res.writeHead(200,{'Content-Type':file[1]});res.end(readFileSync(resolve(options.webDir??'web',file[0])));
+    }catch(e){if(!res.headersSent)json(400,{error:e instanceof Error&&/^(Invalid|Unknown|Stop|Set both|Paper position|Poll interval|Allocation|Wait|A task|JSON content|Request too|Task could)/.test(e.message)?e.message:'Request could not be completed'});else res.end();}
+  });
+  server.requestTimeout=10000;server.headersTimeout=10000;
+  server.on('close',()=>{child?.kill();sessions.clear();store.close();});
+  return {server,port,bootstrap,dir};
+}
+export function startDashboard(){const app=createDashboard();
+  const stop=()=>{app.server.close();app.server.closeAllConnections();};process.once('SIGINT',stop);process.once('SIGTERM',stop);
+  app.server.listen(app.port,'127.0.0.1',()=>{
+    const url='http://127.0.0.1:'+app.port+'/#access='+app.bootstrap;
+    // A local shortcut carries the bootstrap key in its fragment (never sent in an HTTP URL).
+    writeFileSync(join(app.dir,'Open Trading Desk.url'),'[InternetShortcut]\r\nURL='+url+'\r\n',{mode:0o600});
+    console.log('Trading desk: http://127.0.0.1:'+app.port+' — open data/Open Trading Desk.url to authenticate.');
+    if(process.argv.includes('--open'))spawn('explorer.exe',[url],{windowsHide:true,stdio:'ignore'}).on('error',()=>console.error('Open data/Open Trading Desk.url manually.'));
+  });return app.server;
+}
 if(require.main===module)startDashboard();

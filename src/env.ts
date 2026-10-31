@@ -1,5 +1,7 @@
 import "dotenv/config";
+import { applyRuntimeSettings } from './runtime-settings';
 import { DEFAULT_BASE_URL } from "./constants";
+applyRuntimeSettings();
 
 export const mexcEnv = {
   apiKey: process.env.MEXC_API_KEY ?? process.env.MEXC_KEY ?? "",
@@ -26,10 +28,10 @@ export const BOT_STRATEGY = (process.env.BOT_STRATEGY ?? "ma-cross") as
   | "grid";
 
 export const RISK_MAX_POSITION_USDT = parseFloat(
-  process.env.RISK_MAX_POSITION_USDT ?? "500"
+  process.env.RISK_MAX_POSITION_USDT ?? "5"
 );
 
 export const RISK_RISK_PERCENT = Math.min(
   100,
-  Math.max(0.1, parseFloat(process.env.RISK_RISK_PERCENT ?? "2"))
+  Math.max(0.1, parseFloat(process.env.RISK_RISK_PERCENT ?? "1"))
 );

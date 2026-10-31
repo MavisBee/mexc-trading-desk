@@ -20,7 +20,8 @@
     "smoke": "npm run build && node dist/bot-run.js --once",
     "analyze": "npm run build && node dist/analyze-run.js",
     "doctor": "npm run build && node dist/doctor-run.js",
-    "dashboard": "npm run build && node dist/dashboard.js"
+    "dashboard": "npm run build && node dist/dashboard.js",
+    "demo": "npm run build && node dist/demo-run.js"
   },
   "engines": {
     "node": ">=24"
