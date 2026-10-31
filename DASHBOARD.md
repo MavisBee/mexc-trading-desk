@@ -1,5 +1,7 @@
 # Northstar trading desk
 
+Updated layout: Overview, Activity and Settings are separate hash-routed pages. Overview includes recorded demo growth, positions, understandable decisions and market notes. Activity hides repeated price checks and shows changed decisions and fills. Settings defaults to equity-based position sizing; the original 5 USDT maximum described below is superseded. A fixed cap is optional and supports values up to 1,000,000 USDT, but every entry is still limited by the chosen equity percentage and available simulated equity. Daily loss allowance remains fixed to 10% of each day's initial observation.
+
 The launcher now signs you in using a local access key. Sessions expire after eight hours; reopen the launcher-created data/Open Trading Desk.url if needed. The **Run demo** action tests a synthetic spot/futures loss scenario with fees and restart persistence. This does not place exchange demo or real orders. See docs/START-HERE.md for current transfer scope.
 
 Double-click **Start Trading Desk.cmd** to build and open http://127.0.0.1:4317 in your browser, without Codex. Keep its terminal open. Alternatively run `npm.cmd run dashboard`.

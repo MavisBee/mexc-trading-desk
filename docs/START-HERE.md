@@ -1,5 +1,13 @@
 # Start your local trading desk
 
+## Dashboard pages
+
+- Overview: demo value, recorded equity history, gain/loss, open position details, current decision, market notes, actual DexScreener status, separately labeled real balances and live-readiness blockers.
+- Activity: changed decisions and executed demo entries/exits. Repeated price checks remain in the database but do not crowd the feed. Filter to trades only or decisions only. Synthetic stress-test results are excluded from portfolio growth.
+- Settings: growth-based allocation, optional fixed cap, polling interval and token mapping. Default equity sizing ignores the old 5 USDT cap, but retains your allocation percentage. At 1% allocation, 5 USDT allows a 0.05 USDT entry and 10 USDT allows 0.10 USDT. Exchange minimums may still prevent trades.
+
+The loss allowance is 10% of each day's first observed equity (Africa/Lagos), not a trailing high-watermark limit. A 5 USDT daily baseline has a 0.50 USDT allowance even if equity grows intraday. A later day beginning at 10 USDT has a 1 USDT allowance. No maximum-loss guarantee is possible.
+
 Local URL: http://127.0.0.1:4317 . This address works on the computer running the app, not on your iPhone. Sign in using the launcher or data/Open Trading Desk.url; never share that shortcut because it contains the local access key.
 
 In File Explorer, paste this installation path into the address bar:

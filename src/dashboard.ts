@@ -7,6 +7,7 @@ import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {Store} from './storage';
 import {loadSettings,saveSettings} from './runtime-settings';
 import {liveReadiness} from './readiness';
+import {deskView} from './desk-view';
 export {validateSettings} from './runtime-settings';
 
 function equal(a:string,b:string){const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);}
@@ -59,8 +60,8 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
       if(req.url?.startsWith('/api/')){
         if(!session||session.expires<Date.now()){sessions.delete(id);json(401,{error:'Open the desk using Start Trading Desk.cmd to sign in locally.'});return;}
         if(req.url==='/api/state'&&req.method==='GET'){
-          const events=store.db.prepare('SELECT time,kind,payload FROM events ORDER BY id DESC LIMIT 80').all().map(r=>({time:r.time,kind:r.kind,payload:JSON.parse(String(r.payload))}));
-          json(200,{token:session.csrf,busy,task,lastResult,readiness:liveReadiness(store.get('latestDiagnostic')),funding:{status:'blocked',message:'No money movement recommended yet: available funds, open orders and positions are not fully reconciled. Keep funds where they are while using demo mode.'},settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
+          const desk=deskView(store);const events=desk.events;
+          json(200,{token:session.csrf,busy,task,lastResult,desk,readiness:liveReadiness(store.get('latestDiagnostic')),funding:{status:'blocked',message:'No transfer recommended. Spendable balances and open positions still need reconciliation.'},settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
         }
         if(req.method!=='POST'){json(405,{error:'Method not allowed'});return;}
         if(req.headers.origin!==origin||typeof req.headers['x-dashboard-token']!=='string'||!equal(req.headers['x-dashboard-token'],session.csrf)){json(403,{error:'Invalid session request'});return;}

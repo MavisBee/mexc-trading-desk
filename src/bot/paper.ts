@@ -4,7 +4,7 @@ export class PaperBroker {
         contracts: number;
         entry: number;
     };
-    constructor(public equity: number, public cap: number, public allocationPercent: number) {
+    constructor(public equity: number, public cap: number, public allocationPercent: number,public sizingMode:'fixed'|'equity'='fixed') {
         if (![equity, cap, allocationPercent].every(x => Number.isFinite(x) && x > 0) || allocationPercent > 100)
             throw Error('Invalid risk settings');
     }
@@ -13,7 +13,7 @@ export class PaperBroker {
             return { action: 'hold', reason: 'already long' };
         if (![price, c.contractSize, c.volUnit, c.minVol, c.maxVol].every(x => Number.isFinite(x) && x > 0))
             throw Error('Invalid sizing input');
-        const budget = Math.min(this.cap, this.equity * this.allocationPercent / 100);
+        const budget = this.sizingMode==='equity'?this.equity*this.allocationPercent/100:Math.min(this.cap, this.equity * this.allocationPercent / 100);
         const contracts = Math.floor(Math.min(budget / (price * c.contractSize), c.maxVol) / c.volUnit) * c.volUnit;
         if (contracts < c.minVol || contracts <= 0 || contracts * price * c.contractSize > budget)
             return { action: 'hold', reason: 'minimum contract exceeds budget' };

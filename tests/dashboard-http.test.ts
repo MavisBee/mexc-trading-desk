@@ -31,7 +31,7 @@ test('dashboard authentication, CSRF, settings isolation, request limits and act
     assert.equal((await post('/api/settings',{MEXC_API_KEY:'must-not-be-saved'},headers)).status,400);
     assert.equal((await post('/api/settings',{RISK_MAX_POSITION_USDT:'2.5'},headers)).status,200);
     assert.equal(JSON.parse(readFileSync(join(dir,'settings.json'),'utf8')).RISK_MAX_POSITION_USDT,'2.5');assert.equal(existsSync(join(dir,'.env')),false);
-    assert.equal((await post('/api/settings',{RISK_MAX_POSITION_USDT:'999'},headers)).status,400);
+    assert.equal((await post('/api/settings',{RISK_MAX_POSITION_USDT:'1000001'},headers)).status,400);
     assert.equal((await post('/api/action',{action:'toString'},headers)).status,400);
     assert.equal((await post('/api/action',{action:'withdraw'},headers)).status,400);
     assert.equal((await post('/api/action',{action:'demo'},headers)).status,200);assert.deepEqual(actions,['demo']);
