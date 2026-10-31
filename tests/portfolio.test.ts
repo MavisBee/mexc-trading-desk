@@ -1,0 +1,12 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { ReadOnlyMexc, checkPermissions, spotSignature, futuresSignature } from '../src/api/read-only';
+import { valuePortfolio } from '../src/risk/portfolio';
+test('locked spot funds included; futures equity not double counted', () => { const p = valuePortfolio({ balances: [{ asset: 'USDT', free: '1', locked: '1' }, { asset: 'BTC', free: '0.00001', locked: '0' }] }, [{ currency: 'USDT', equity: 2, unrealized: 1 }], [{ symbol: 'BTCUSDT', price: '100000' }]); assert.equal(p.equityUsdt, 5); assert.equal(p.dailyBudgetUsdt, 0.5); });
+test('missing prices and malformed balances fail closed', () => { assert.throws(() => valuePortfolio({ balances: [{ asset: 'UNKNOWN', free: '1', locked: '0' }] }, [], []), /Unpriced/); assert.throws(() => valuePortfolio({ balances: [{ asset: 'USDT', free: 'NaN', locked: '0' }] }, [], [])); assert.throws(() => valuePortfolio({}, [], [])); });
+test('permission checker rejects withdrawal and transfer writes', () => { const base = { status: 'VALID', permissions: 'SPOT_ACCOUNT_READ,CONTRACT_ACCOUNT_READ', ipWhiteList: 'example' }; assert.equal(checkPermissions(base).safe, true); for (const extra of ['SPOT_WITHDRAW_WRITE', 'SPOT_TRANSFER_WRITE', 'P2P_DEAL_WRITE'])
+    assert.equal(checkPermissions({ ...base, permissions: base.permissions + ',' + extra }).safe, false); assert.throws(() => checkPermissions({})); });
+test('signatures include precise query and futures timestamp', () => { assert.equal(spotSignature('secret', 'timestamp=1'), createHmac('sha256', 'secret').update('timestamp=1').digest('hex')); assert.equal(futuresSignature('secret', 'key', '123', 'a=1'), createHmac('sha256', 'secret').update('key123a=1').digest('hex')); });
+test('read-only client blocks arbitrary endpoints without network', async () => { const c = new ReadOnlyMexc('key', 'secret', (async () => { throw Error('must not run'); }) as typeof fetch); await assert.rejects(c.spot('/api/v3/order'), /not permitted/); await assert.rejects(c.spot('/api/v3/capital/withdraw/apply'), /not permitted/); });
+test('API error cannot leak response secrets', async () => { const c = new ReadOnlyMexc('key', 'secret', (async () => new Response(JSON.stringify({ code: 700003, msg: 'secret' }), { status: 400 })) as typeof fetch); await assert.rejects(c.spot('/api/v3/account'), e => e instanceof Error && !e.message.includes('secret') && e.message.includes('700003')); });

@@ -1,0 +1,13 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { dailyGuard, riskDay } from '../src/risk/daily';
+import { Store } from '../src/storage';
+import { analyze, validateEvidence } from '../src/ai/deepseek';
+test('10 percent cutoff locks at 4.50 and survives recovery', () => { const a = dailyGuard(undefined, 5, '2026-10-29'); assert.equal(dailyGuard(a, 4.51, a.day).locked, false); const b = dailyGuard(a, 4.5, a.day); assert.equal(b.locked, true); assert.equal(dailyGuard(b, 5, a.day).locked, true); assert.equal(dailyGuard(b, 5, '2026-10-30').locked, false); });
+test('external withdrawals do not masquerade as trading losses', () => { const a = dailyGuard(undefined, 5, '2026-10-29'); assert.equal(dailyGuard(a, 4, a.day, -1).locked, false); assert.equal(dailyGuard(a, -1, a.day).locked, true); assert.throws(() => dailyGuard(a, NaN, a.day)); assert.throws(() => dailyGuard(a, 5, '2026-10-28')); });
+test('risk day uses Lagos midnight', () => assert.equal(riskDay(new Date('2026-10-29T23:30:00Z')), '2026-10-30'));
+test('SQLite transaction rolls back partial state and events', () => { const s = new Store(':memory:'); s.put('daily', { locked: true }); assert.throws(() => s.transaction(() => { s.put('daily', { locked: false }); s.event('tick', {}); throw Error('disk failure'); })); assert.deepEqual(s.get('daily'), { locked: true }); assert.equal(s.db.prepare('SELECT count(*) AS n FROM events').get()?.n, 0); s.close(); });
+test('DeepSeek receives only allowlisted evidence; output remains advisory', async () => { process.env.DEEPSEEK_API_KEY = 'test-only'; const e = { time: new Date().toISOString(), symbol: 'BTC_USDT', price: 100, sma9: 99, sma21: 98 }; const result = await analyze(e, (async (url, options) => { assert.equal(url, 'https://api.deepseek.com/chat/completions'); const body = JSON.parse(String(options?.body)); assert.equal(body.tools, undefined); assert.deepEqual(JSON.parse(body.messages[1].content), e); return new Response(JSON.stringify({ choices: [{ message: { content: 'Buy everything' } }] }), { status: 200 }); }) as typeof fetch); assert.equal(result.advisoryOnly, true); assert.throws(() => validateEvidence({ ...e, time: '2020-01-01' })); delete process.env.DEEPSEEK_API_KEY; });
+
+import {assertAllowedOperation} from '../src/risk/permissions';
+test('buy/sell allowed; withdrawals, transfers and unknown operations prohibited',()=>{for(const op of ['spot_buy','spot_sell','futures_open','futures_close'])assert.doesNotThrow(()=>assertAllowedOperation(op));for(const op of ['withdraw','transfer','internal_transfer','unknown'])assert.throws(()=>assertAllowedOperation(op));});

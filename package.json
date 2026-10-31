@@ -1,0 +1,37 @@
+{
+  "name": "mexc-future-trading-bot",
+  "version": "1.0.0",
+  "description": "TypeScript CLI for automated MEXC USDT-margined perpetual futures strategies with risk controls.",
+  "main": "dist/bot-run.js",
+  "license": "MIT",
+  "keywords": [
+    "mexc",
+    "futures",
+    "perpetual",
+    "trading-bot",
+    "typescript"
+  ],
+  "scripts": {
+    "bot": "npm run build && node dist/bot-run.js",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "check": "npm run typecheck && npm test",
+    "test": "tsc -p tsconfig.test.json && node --test .test-dist/tests/*.test.js",
+    "smoke": "npm run build && node dist/bot-run.js --once",
+    "analyze": "npm run build && node dist/analyze-run.js",
+    "doctor": "npm run build && node dist/doctor-run.js",
+    "dashboard": "npm run build && node dist/dashboard.js"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "dotenv": "^17.2.3",
+    "undici": "^7.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "tsx": "^4.19.3",
+    "typescript": "^5.9.3"
+  }
+}

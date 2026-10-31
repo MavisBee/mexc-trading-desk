@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.env
+*.log
+.DS_Store
+
+logs/
+.env.*
+!.env.sample
+
+data/
+
+.test-dist/
+
+.env.tmp
+CONNECTION-STATUS.md
+VALIDATION.md
