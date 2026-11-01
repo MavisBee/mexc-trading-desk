@@ -1,5 +1,7 @@
 # MEXC paper trading bot
 
+**Three-scanner update:** Dashboard Start demo now runs coordinated spot, futures and Solana token scouts with one paper ledger. See [scope, rules and limitations](docs/THREE-SCANNERS.md). Simulated fills include estimated fees, depth, slippage and funding. Token execution is blocked on missing independent safety evidence. Live remains disabled.
+
 The current dashboard has separate Overview, Activity and Settings views. Demo sizing defaults to `RISK_SIZING_MODE=equity`: the allocation percentage scales with current equity, so the initial 5 USDT is not a permanent cap. The optional fixed mode applies `RISK_MAX_POSITION_USDT`. The daily allowance remains 10% of that day's first observed equity; intraday profits do not enlarge it. Older phase notes below mentioning a permanent 5 USDT cap are superseded.
 
 **Current release:** Start with [the local app guide](docs/START-HERE.md) and [security controls](SECURITY.md). Authenticated dashboard, read-only balances, synthetic combined-market loss tests and isolated own-wallet transfer simulation are available. Real orders and real transfers remain disabled. Earlier phase notes below describe the original paper runner; the separate synthetic demo includes fees, slippage and funding. Future policy permits only own-wallet USDT spot/futures routing, never withdrawals or transfers to others.

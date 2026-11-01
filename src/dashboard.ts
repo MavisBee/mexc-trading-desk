@@ -20,7 +20,7 @@ async function body(req:IncomingMessage){
   let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>4096)throw Error('Request too large');}
   const value=JSON.parse(raw||'{}');if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid request body');return value;
 }
-const commands:Record<string,string[]>={refresh:['dist/doctor-run.js'],tick:['dist/bot-run.js','--once'],start:['dist/bot-run.js'],analyze:['dist/analyze-run.js'],demo:['dist/demo-run.js']};
+const commands:Record<string,string[]>={refresh:['dist/doctor-run.js'],tick:['dist/fleet-run.js','--once'],start:['dist/fleet-run.js'],analyze:['dist/analyze-run.js'],demo:['dist/demo-run.js']};
 export function createDashboard(options:{port?:number;dir?:string;webDir?:string;launch?: (action:string)=>void}={}){
   const port=options.port??4317,dir=options.dir??'data';const bootstrap=accessKey(dir),store=new Store(join(dir,'bot.sqlite'));
   const sessions=new Map<string,{csrf:string;expires:number;writes:number[]}>();let attempts:number[]=[];
@@ -61,7 +61,8 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
         if(!session||session.expires<Date.now()){sessions.delete(id);json(401,{error:'Open the desk using Start Trading Desk.cmd to sign in locally.'});return;}
         if(req.url==='/api/state'&&req.method==='GET'){
           const desk=deskView(store);const events=desk.events;
-          json(200,{token:session.csrf,busy,task,lastResult,desk,readiness:liveReadiness(store.get('latestDiagnostic')),funding:{status:'blocked',message:'No transfer recommended. Spendable balances and open positions still need reconciliation.'},settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
+          const fleet=store.get('fleetView')??null;const fleetStatus=store.get('fleetStatus')??null;
+          json(200,{token:session.csrf,busy,task,lastResult,desk,fleet,fleetStatus,readiness:liveReadiness(store.get('latestDiagnostic')),funding:{status:'blocked',message:'No real transfer recommended. Fleet wallet moves are simulated only; real available funds are not reconciled.'},settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
         }
         if(req.method!=='POST'){json(405,{error:'Method not allowed'});return;}
         if(req.headers.origin!==origin||typeof req.headers['x-dashboard-token']!=='string'||!equal(req.headers['x-dashboard-token'],session.csrf)){json(403,{error:'Invalid session request'});return;}
