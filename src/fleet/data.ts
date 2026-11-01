@@ -3,16 +3,19 @@ import type {Market,Observation} from './types';
 export const nativeAssets=new Set(['BTC','ETH','XRP','DOGE','LTC','ADA','AVAX','DOT','BCH']);
 const fixed=new Set(['/api/v3/exchangeInfo','/api/v3/ticker/24hr','/api/v3/depth','/api/v3/klines','/api/v1/contract/detail','/api/v1/contract/ticker']);
 export class PublicData {
- constructor(private request:typeof fetch=fetch){}
+ constructor(private request:typeof fetch=fetch,private report?:(source:'mexc'|'dexscreener',endpoint:string,ok:boolean)=>void){}
  async mexc(path:string,params:Record<string,string>={}){
   if(!fixed.has(path)&&!/^\/api\/v1\/contract\/(depth|kline|funding_rate)\/[A-Z0-9]+_USDT$/.test(path))throw Error('Public endpoint not allowed');
   const url=new URL(path,'https://api.mexc.com');url.search=new URLSearchParams(params).toString();
-  const r=await this.request(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('Market service HTTP '+r.status);
-  const data=await r.json() as any;if(path.startsWith('/api/v1/')){if(data.success!==true)throw Error('Invalid futures response');return data.data;}return data;
+  let data:any;const key=path+(params.symbol?':'+params.symbol:'');
+  try{const r=await this.request(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('Market service HTTP '+r.status);
+   data=await r.json() as any;if(path.startsWith('/api/v1/')){if(data.success!==true)throw Error('Invalid futures response');data=data.data;}
+  }catch(e){this.report?.('mexc',key,false);throw e;}
+  this.report?.('mexc',key,true);return data;
  }
  async dex(path:string){
   if(path!=='/token-profiles/latest/v1'&&!/^\/token-pairs\/v1\/solana\/[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(path)&&!/^\/token-pairs\/v1\/(ethereum|bsc|base)\/0x[a-fA-F0-9]{40}$/.test(path))throw Error('DEX endpoint not allowed');
-  const r=await this.request('https://api.dexscreener.com'+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('DEX service HTTP '+r.status);const data=await r.json();if(!Array.isArray(data))throw Error('Invalid DEX data');return data;
+  let data:any;try{const r=await this.request('https://api.dexscreener.com'+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('DEX service HTTP '+r.status);data=await r.json();if(!Array.isArray(data))throw Error('Invalid DEX data');}catch(e){this.report?.('dexscreener',path,false);throw e;}this.report?.('dexscreener',path,true);return data;
  }
 }
 const number=(value:unknown)=>{if(value===null||value===undefined||value===''||!Number.isFinite(Number(value)))throw Error('Missing numeric exchange rule');return Number(value);};

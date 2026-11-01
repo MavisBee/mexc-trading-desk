@@ -1,5 +1,7 @@
 # MEXC paper trading bot
 
+**Connection and exits update:** Public API loss/recovery history, startup monitoring gaps, signal expiry and paper SL/TP controls are available. [Phone recovery guide](docs/PHONE-RECOVERY.md) explains the limits. Android deployment is not installed or validated yet; live exchange protection is still unfinished.
+
 **Current update:** Solana discovery is disabled. Three active workers cover established spot, established futures, and a listed meme/momentum watchlist across both venues. The latter uses exact MEXC EVM addresses for DEX context where available; chain identity and whale activity remain unverified. DEX context is not a safety certificate or an entry signal. Earlier Solana descriptions below are historical. The new P&L calendar and server deployment guide are in [Always-on setup](docs/ALWAYS-ON.md).
 
 

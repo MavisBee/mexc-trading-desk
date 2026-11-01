@@ -37,6 +37,13 @@ test('partial fills preserve the unfilled position and block new entries until e
 test('stop cannot loosen and activates a six-percent trail after twelve-percent gain',()=>{
  const s=newPortfolio(5,time),o=observation(),marks=new Map([[o.market.id,o]]);const p=openProposal(s,proposal(o),marks,20,undefined,time).position;const initial=p.stop;exitSignal(p,observation('AAA','spot',1.2),false);const raised=p.stop;assert.ok(raised>initial);exitSignal(p,observation('AAA','spot',1.18),false);assert.equal(p.stop,raised);assert.equal(exitSignal(p,o,true),'shared_daily_loss_limit');
 });
+test('long and short stops move toward estimated break-even and fixed TP triggers on executable side',()=>{
+ for(const side of ['long','short'] as const){const s=newPortfolio(5,time),o=observation('AAA','futures'),marks=new Map([[o.market.id,o]]);const p=openProposal(s,{...proposal(o,'futures-scout'),side},marks,20,undefined,time,24).position;
+  exitSignal(p,observation('AAA','futures',side==='long'?1.08:.92),false);assert.ok(side==='long'?p.stop>p.entry:p.stop<p.entry);const stop=p.stop;exitSignal(p,observation('AAA','futures',side==='long'?1.07:.93),false);assert.equal(p.stop,stop);
+  const hit=observation('AAA','futures',side==='long'?1.3:.7);assert.equal(exitSignal(p,hit,false),'take_profit');
+ }
+});
+test('take profit can be disabled and invalid targets fail before spending',()=>{const s=newPortfolio(5,time),o=observation(),marks=new Map([[o.market.id,o]]);assert.throws(()=>openProposal(s,proposal(o),marks,20,undefined,time,NaN),/take profit/);assert.equal(s.positions.length,0);assert.equal(openProposal(s,proposal(o),marks,20,undefined,time,0).position.takeProfit,undefined);});
 test('estimated funding charges long and credits short, once; missed settlement blocks new risk',()=>{
  for(const side of ['long','short'] as const){const s=newPortfolio(5,time),o=observation('AAA','futures'),marks=new Map([[o.market.id,o]]);const p=openProposal(s,{...proposal(o,'futures-scout'),side},marks,20,undefined,time).position;const settled={...o,time:time+1001,funding:{rate:.0002,next:time+28801000,cycle:28800000}};const charge=updateFunding(s,p,settled,time+1001);assert.equal(Math.sign(charge),side==='long'?1:-1);assert.equal(updateFunding(s,p,settled,time+1002),0);p.fundingNext=time;updateFunding(s,p,settled,time+120001);assert.equal(s.uncertain,true);}
 });

@@ -9,6 +9,7 @@ import {loadSettings,saveSettings} from './runtime-settings';
 import {liveReadiness} from './readiness';
 import {deskView} from './desk-view';
 import {profitCalendar} from './calendar';
+import {connectionView} from './connectivity';
 export {validateSettings} from './runtime-settings';
 
 function equal(a:string,b:string){const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);}
@@ -67,7 +68,7 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
       if(req.url?.startsWith('/api/')){
         if(!session||session.expires<Date.now()){sessions.delete(id);json(401,{error:'Open the desk using Start Trading Desk.cmd to sign in locally.'});return;}
         if(req.url==='/api/state'&&req.method==='GET'){
-          const desk={...deskView(store),calendar:profitCalendar(store)};const events=desk.events;
+          const desk={...deskView(store),calendar:profitCalendar(store),connections:connectionView(store)};const events=desk.events;
           const fleet=store.get('fleetView')??null;const fleetStatus=store.get('fleetStatus')??null;
           json(200,{token:session.csrf,busy,task,lastResult,desk,fleet,fleetStatus,readiness:liveReadiness(store.get('latestDiagnostic')),funding:{status:'blocked',message:'No real transfer recommended. Fleet wallet moves are simulated only; real available funds are not reconciled.'},settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
         }

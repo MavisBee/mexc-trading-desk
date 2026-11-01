@@ -1,0 +1,21 @@
+# Phone operation and connection history
+
+The bot is still paper-only. Local SL, TP and trailing logic cannot execute when the device or its network is unavailable. A live executor must first install and reconcile exchange-hosted protection for each supported venue, reject unprotected entries and verify recovery after reconnect. A phone cannot adjust an exchange stop while disconnected. Exchange stops can still slip or fail to fill; an absolute loss guarantee is not possible.
+
+The Connection & monitoring panel reports public API responses. Activity records transitions into data-request failure and recovery, including observed duration. It does not measure cellular signal strength or diagnose which network component failed. Endpoints not recently checked are labelled accordingly. An offline or powered-off process cannot record exact shutdown time: startup records the interval since its last recorded heartbeat as a monitoring gap. No missing prices or fills are invented.
+
+New entries require fresh quotes (60 seconds), completed candles, valid exchange metadata, portfolio marks and shared risk approval. A candidate older than 60 seconds, or whose candle/direction changes before execution, is discarded. Stop/exit checks now precede catalog refresh, so a catalog outage does not itself prevent attempts to monitor existing positions. The existing minute-plus scan cycle is not suitable for second-level scalping; the 15-minute candle strategy may miss brief windows.
+
+Paper exit defaults for new entries: initial 6% stop; at +6% favorable price movement tighten to an estimated break-even level including entry fee, estimated exit fee/slippage and observed funding charges; at +12%, trail 6% behind the observed peak/trough. Stops never loosen. Fixed TP defaults to 24%, configurable in Settings (0 disables it). These are unvalidated simulation defaults, not proven optimal thresholds. Historical positions retain their recorded TP. Trend reversal and daily loss locks can exit earlier. Estimated break-even is not a guarantee after gaps, later funding or slippage.
+
+The three scouts use the same deterministic score: trend up to 40, momentum up to 30, spread up to 20 and turnover up to 10. 70 is an entry-screen threshold, not a 70% chance of profit. Funding, minimum order size, fresh evidence and risk can veto high scores. Spot buys an asset and later sells held inventory; only futures can open a short. DeepSeek has no order authority. The bot is looking for a testable statistical edge, not a guaranteed market loophole.
+
+## Redmi setup dependency
+
+Before migrating, `node --version` and the SQLite test must work in Termux. If `pkg upgrade` shows changing download progress, let it finish. If it shows `[Y/n]`, answer that prompt. If it shows a configuration-file question, inspect the prompt; do not run another installation simultaneously. Send the last displayed lines or a screenshot if it stalls. Do not clear Termux data as a first troubleshooting step.
+
+After Node works, run the app tests on the phone before installing any boot script. Use Termux and Termux:Boot from the same trusted source. Keep the repository and secrets in Termux private home storage. Stop the desktop worker before migrating the ledger. Do not run both hosts as one portfolio.
+
+The provided `termux-start.sh` is a deployment template, not installed on the phone. It checks Node 24+ and SQLite first, uses an exclusive supervisor lock, requests a wake lock and restarts the local dashboard on exit. It requires `flock` from util-linux and a project directory at `$HOME/mexc-trading-desk`. Install it in `~/.termux/boot/` only after testing manually. Open Termux:Boot once, enable Xiaomi Background autostart for both apps and review their battery restrictions. Android can still terminate Termux. If the entire app is killed, this script cannot revive itself; it runs again only when launched or a permitted boot event occurs, sometimes after first unlock.
+
+The dashboard persists Start/Stop intent. `DESK_AUTOSTART=true` starts paper scanning only when no saved choice exists; an intentional Stop stays stopped after reboot. Recovery does not bypass data/risk checks or enable real trading. Test 48 hours of screen-off operation, a network interruption, reboot and manual Stop before relying on the phone unattended.

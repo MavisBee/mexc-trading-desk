@@ -8,10 +8,11 @@ import {catalog,scanMarkets,scanOpportunities,type Catalog} from './fleet/scanne
 import {newPortfolio,validatePortfolio,equity,riskCheck,openProposal,closePosition,exitSignal,updateFunding,fresh,type FleetPortfolio} from './fleet/portfolio';
 import type {Candidate,Observation,Worker} from './fleet/types';
 import {evaluate} from './fleet/strategy';
+import {recordConnection} from './connectivity';
 const workers:Worker[]=['spot-scout','futures-scout','opportunity-scout'];
 export async function runFleet(once=process.argv.includes('--once')){
  if(process.env.BOT_DRY_RUN==='false')throw Error('Three-worker fleet is paper-only');
- const release=acquireProcessLock('paper-bot');const store=new Store();const client=new PublicData();
+ const release=acquireProcessLock('paper-bot');const store=new Store();const client=new PublicData(fetch,(source,path,ok)=>recordConnection(store,source,path,ok));
  try{
   const legacy=store.get<{equity:number;position?:unknown}>('paper');if(!store.get('fleetPortfolio')&&legacy?.position)throw Error('Close or review the legacy paper position before starting the fleet');
   let portfolio=store.get<FleetPortfolio>('fleetPortfolio')??newPortfolio(legacy?.equity??Number(process.env.PAPER_EQUITY_USDT??5));validatePortfolio(portfolio);
@@ -20,20 +21,24 @@ export async function runFleet(once=process.argv.includes('--once')){
   for(const worker of workers)stats[worker]??={evaluated:0,proposals:0,blocked:0};
   const saveStatus=(status:string,details:Record<string,unknown>={})=>store.put('fleetStatus',{status,time:Date.now(),round,workers,stats,...details});
   let persistenceFailed=false;
+  let unavailable=store.get<{status:string}>('fleetStatus')?.status==='data unavailable';
+  const previousHeartbeat=store.get<number>('fleetHeartbeat');
+  if(previousHeartbeat&&Date.now()-previousHeartbeat>120000)store.event('monitoring_gap',{reason:'Worker was not observed during this interval. Cause unknown; no missing prices or fills reconstructed.',from:previousHeartbeat,to:Date.now(),durationMs:Date.now()-previousHeartbeat});
   const persist=(fn:()=>void)=>{try{store.transaction(fn);}catch{persistenceFailed=true;throw Error('Fleet persistence failure');}};
   do{
    try{
-    saveStatus('scanning',{message:'Three workers collecting public evidence. One shared paper ledger.'});
-    if(!cat||Date.now()-cat.time>300000)cat=await catalog(client);
+    store.put('fleetHeartbeat',Date.now());saveStatus('scanning',{message:'Three workers collecting public evidence. One shared paper ledger.'});
     const marks=new Map<string,Observation>();const events:{kind:string;payload:Record<string,unknown>}[]=[];
     // Position monitoring takes priority over finding new entries.
-    for(const p of portfolio.positions){try{marks.set(p.market.id,await observe(client,p.market,cat.volumes[p.market.id]??0));}catch{events.push({kind:'fleet_monitor_blocked',payload:{symbol:p.market.symbol,reason:'No fresh position mark; new entries blocked'}});}}
+    for(const p of portfolio.positions){try{marks.set(p.market.id,await observe(client,p.market,cat?.volumes[p.market.id]??0));}catch{events.push({kind:'fleet_monitor_blocked',payload:{symbol:p.market.symbol,reason:'No fresh position mark; new entries blocked'}});}}
     let fullyMarked=portfolio.positions.every(p=>fresh(marks.get(p.market.id),Date.now()));
     for(const p of portfolio.positions){const o=marks.get(p.market.id);if(fresh(o,Date.now())){const charge=updateFunding(portfolio,p,o,Date.now());if(charge)events.push({kind:'fleet_funding',payload:{symbol:p.market.symbol,amount:charge,reason:'Estimated funding from last observed rate'}});}}
     if(fullyMarked)riskCheck(portfolio,marks,Date.now());
-    for(const p of [...portfolio.positions]){const o=marks.get(p.market.id);if(!fresh(o,Date.now()))continue;const reason=exitSignal(p,o,portfolio.risk?.locked===true);if(reason){try{events.push({kind:'fleet_close',payload:closePosition(portfolio,p,o,reason)});}catch{p.exitReason=reason;events.push({kind:'fleet_exit_blocked',payload:{symbol:p.market.symbol,reason:'Exit depth unavailable; position remains open'}});}}}
+    for(const p of [...portfolio.positions]){const o=marks.get(p.market.id);if(!fresh(o,Date.now()))continue;const oldStop=p.stop;const reason=exitSignal(p,o,portfolio.risk?.locked===true);if(p.stop!==oldStop)events.push({kind:'fleet_stop_moved',payload:{symbol:p.market.symbol,reason:'Paper stop tightened; never loosened',oldStop,stop:p.stop}});if(reason){try{events.push({kind:'fleet_close',payload:closePosition(portfolio,p,o,reason)});}catch{p.exitReason=reason;events.push({kind:'fleet_exit_blocked',payload:{symbol:p.market.symbol,reason:'Exit depth unavailable; position remains open'}});}}}
     // Persist exits before slower scouting. A crash cannot resurrect a completed paper exit.
     persist(()=>{store.put('fleetPortfolio',portfolio);for(const e of events)store.event(e.kind,e.payload);});events.length=0;
+    // Catalog failure must not prevent checking protective exits on existing positions.
+    if(!cat||Date.now()-cat.time>300000)cat=await catalog(client);
     // Solana scout is disabled. Third worker checks MEXC-listed memes and other liquid tokens.
     const scans=await Promise.allSettled([scanMarkets(client,cat,'spot-scout',round),scanMarkets(client,cat,'futures-scout',round),scanOpportunities(client,cat,round)]);
     const candidates:Candidate[]=scans.flatMap((r,i)=>r.status==='fulfilled'?r.value:[{worker:workers[i],id:workers[i]+':error',symbol:'Data unavailable',time:Date.now(),score:0,side:'long' as const,eligible:false,reasons:['worker_data_source_unavailable']}]);
@@ -41,16 +46,21 @@ export async function runFleet(once=process.argv.includes('--once')){
     for(const p of portfolio.positions){try{marks.set(p.market.id,await observe(client,p.market,cat.volumes[p.market.id]??0));}catch{marks.delete(p.market.id);}}
     fullyMarked=portfolio.positions.every(p=>fresh(marks.get(p.market.id),Date.now()));
     if(fullyMarked)riskCheck(portfolio,marks,Date.now());
+    // Check protective exits again after scouting before allocating any new exposure.
+    for(const p of [...portfolio.positions]){const o=marks.get(p.market.id);if(!fresh(o,Date.now()))continue;const oldStop=p.stop;const reason=exitSignal(p,o,portfolio.risk?.locked===true);if(p.stop!==oldStop)events.push({kind:'fleet_stop_moved',payload:{symbol:p.market.symbol,reason:'Paper stop tightened; never loosened',oldStop,stop:p.stop}});if(reason){try{events.push({kind:'fleet_close',payload:closePosition(portfolio,p,o,reason)});}catch{p.exitReason=reason;events.push({kind:'fleet_exit_blocked',payload:{symbol:p.market.symbol,reason:'Exit depth unavailable; position remains open'}});}}}
+    persist(()=>{store.put('fleetPortfolio',portfolio);for(const e of events)store.event(e.kind,e.payload);});events.length=0;
     const approved=candidates.filter(c=>c.eligible).sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));
     for(const c of approved){
      try{
+      if(Date.now()-c.time>60000)throw Error('Candidate expired; wait for a new scan');
       if(!fullyMarked)throw Error('Shared portfolio valuation incomplete');
       // Refresh and rescore immediately before a simulated order, never execute stale scan quotes.
       const o=await observe(client,c.observation!.market,cat.volumes[c.observation!.market.id]??0);const proposal=evaluate(c.worker,o);marks.set(o.market.id,o);
-      const result=openProposal(portfolio,proposal,marks,Number(process.env.RISK_RISK_PERCENT??1),process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,Date.now());
+      if(proposal.side!==c.side||o.candle!==c.observation!.candle)throw Error('Candidate direction or candle changed; wait for a new scan');
+      const result=openProposal(portfolio,proposal,marks,Number(process.env.RISK_RISK_PERCENT??1),process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,Date.now(),Number(process.env.PAPER_TAKE_PROFIT_PERCENT??24));
       events.push({kind:'fleet_open',payload:{worker:c.worker,symbol:o.market.symbol,venue:o.market.venue,side:proposal.side,score:proposal.score,...result.fill,reason:result.reason}});
       if(result.transfer)events.push({kind:'fleet_paper_transfer',payload:{amount:result.transfer,to:o.market.venue,reason:'Simulated own-wallet funding; no real transfer'}});
-      c.reasons=['paper_entry_filled'];
+      c.score=proposal.score;c.time=proposal.time;c.observation=o;c.reasons=['paper_entry_filled'];
       persist(()=>{store.put('fleetPortfolio',portfolio);for(const e of events)store.event(e.kind,e.payload);});events.length=0;
      }catch(e){if(persistenceFailed)throw e;c.eligible=false;c.reasons.push(e instanceof Error&&/^(Shared|Candidate|Three|Same|Already|Spot|Missing|Exchange|Insufficient|Invalid allocation)/.test(e.message)?e.message:'fresh_execution_evidence_unavailable');}
     }
@@ -66,9 +76,10 @@ export async function runFleet(once=process.argv.includes('--once')){
      if(value!==null)store.event('fleet_equity',{equity:value});for(const e of events)store.event(e.kind,e.payload);saveStatus(value===null?'valuation blocked':'waiting',{message:'Scan complete. Waiting for next cycle; real orders remain disabled.'});
     });
     console.log(JSON.stringify({round,equity:value,positions:portfolio.positions.length,candidates:candidates.length,live:false}));
+    unavailable=false;
    }catch{
     if(persistenceFailed)throw Error('Fleet persistence failure; restart requires reviewing the ledger');
-    saveStatus('data unavailable',{message:'Cycle stopped: market data could not be validated. Retrying without new entries.'});store.event('fleet_cycle_blocked',{reason:'Cycle data unavailable; no new entries until validated'});if(once)throw Error('Fleet cycle failed');
+    saveStatus('data unavailable',{message:'Cycle stopped: market data could not be validated. Retrying without new entries.'});if(!unavailable)store.event('fleet_cycle_blocked',{reason:'Cycle data unavailable; no new entries until validated'});unavailable=true;if(once)throw Error('Fleet cycle failed');
    }
    if(once||isShuttingDown())break;await sleep(Math.max(60000,Number(process.env.BOT_POLL_INTERVAL_MS??60000)));
   }while(!isShuttingDown());

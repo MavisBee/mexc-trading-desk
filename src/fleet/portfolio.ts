@@ -22,9 +22,10 @@ export function riskCheck(s:FleetPortfolio,marks:Map<string,Observation>,now:num
  // The isolated paper ledger has no external flows. Reset only when flat or continuously marked.
  if(s.risk&&riskDay(new Date(now))>s.risk.day&&!s.uncertain&&(s.positions.length===0||now-s.risk.lastSampleAt<=120000))s.risk=undefined;
  const result=assessAccountRisk(s.risk,{time:now,equity:value,complete:true,reconciled:!s.uncertain,permissionsSafe:true,flat:s.positions.length===0},[],now);s.risk=result.state;return result;}
-export function openProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation>,allocation:number,cap:number|undefined,now:number){
+export function openProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation>,allocation:number,cap:number|undefined,now:number,takeProfitPercent=24){
  const o=c.observation;if(!c.eligible||!fresh(o,now)||c.id!==o.market.id)throw Error('Candidate evidence not approved');
  if(!Number.isFinite(allocation)||allocation<=0||allocation>100||cap!==undefined&&(!Number.isFinite(cap)||cap<=0))throw Error('Invalid allocation');
+ if(!Number.isFinite(takeProfitPercent)||takeProfitPercent<0||takeProfitPercent>90)throw Error('Invalid allocation: take profit must be 0–90 percent');
  const risk=riskCheck(s,marks,now);if(!risk.allowEntry)throw Error('Shared daily risk gate blocked');
  if(s.positions.some(p=>p.exitReason))throw Error('Shared exit pending; no new entries');
  if(s.positions.length>=3)throw Error('Three shared positions already open');
@@ -42,6 +43,7 @@ export function openProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Obser
  if(s.wallets[venue]<total){transfer=total-s.wallets[venue];if(transfer>s.wallets[other]+1e-8)throw Error('Insufficient shared cash');}
  if(transfer){s.wallets[other]-=transfer;s.wallets[venue]+=transfer;}s.wallets[venue]-=total;s.fees+=fill.fee;
  const position:Position={id:randomUUID(),worker:c.worker,market:o.market,side:c.side,qty:fill.qty,entry:fill.price,margin:fill.notional,stop:fill.price*(c.side==='long'?.94:1.06),peak:fill.price,opened:now,entryFee:fill.fee,funding:0,fundingNext:o.funding?.next,fundingRate:o.funding?.rate,fundingCycle:o.funding?.cycle};
+ if(takeProfitPercent>0)position.takeProfit=fill.price*(1+(c.side==='long'?1:-1)*takeProfitPercent/100);
  s.positions.push(position);s.entered.push(entryId);return {position,fill,transfer,reason:'Approved deterministic signal and shared risk checks',budget};
 }
 export function updateFunding(s:FleetPortfolio,p:Position,o:Observation,now:number){
@@ -56,8 +58,13 @@ export function updateFunding(s:FleetPortfolio,p:Position,o:Observation,now:numb
 }
 export function exitSignal(p:Position,o:Observation,dailyLocked:boolean){
  if(dailyLocked)return 'shared_daily_loss_limit';if(p.exitReason)return p.exitReason;
+ // Cost-aware break-even estimate, not a guaranteed net profit after gaps/future funding.
+ const costs=p.entryFee/p.qty+Math.max(0,p.funding)/p.qty+p.entry*(p.market.fee+.001);
+ if(p.side==='long'&&o.bids[0][0]>=p.entry*1.06)p.stop=Math.max(p.stop,p.entry+costs);
+ if(p.side==='short'&&o.asks[0][0]<=p.entry*.94)p.stop=Math.min(p.stop,p.entry-costs);
  if(p.side==='long'){p.peak=Math.max(p.peak,o.price);if(p.peak>=p.entry*1.12)p.stop=Math.max(p.stop,p.peak*.94);if(o.bids[0][0]<=p.stop)return 'stop_or_trailing_stop';}
  else{p.peak=Math.min(p.peak,o.price);if(p.peak<=p.entry*.88)p.stop=Math.min(p.stop,p.peak*1.06);if(o.asks[0][0]>=p.stop)return 'stop_or_trailing_stop';}
+ if(p.takeProfit!==undefined&&(p.side==='long'?o.bids[0][0]>=p.takeProfit:o.asks[0][0]<=p.takeProfit))return 'take_profit';
  const avg=(n:number)=>o.closes.slice(-n).reduce((a,b)=>a+b,0)/n;
  if(p.side==='long'?avg(9)<avg(21):avg(9)>avg(21))return 'trend_reversed';return undefined;
 }

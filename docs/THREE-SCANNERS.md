@@ -12,7 +12,7 @@ The exchange scouts use 21 completed 15-minute candles, SMA9/SMA21, four-candle 
 
 Allocations use current equity and preserve existing settings. At 1%, a $5 portfolio allows only $0.05 per entry, which usually fails exchange minimums. The bot must skip; it cannot increase leverage or size to force trades. Profits may increase subsequent sizing. The daily allowance remains 10% of the day's baseline, in Africa/Lagos, and does not expand with same-day profits. Shared planned stop exposure plus estimated costs must fit the remaining allowance.
 
-Initial stops are 6%. After a 12% gain, a 6% trailing stop activates and never loosens. Trend reversals also exit; this is an additional paper strategy rule compared with the quoted memecoin prompt's stop-only exits. Daily locks and pending partial exits block new entries. Stops are checked on cycles, with at least 60 seconds between cycles, not exchange-hosted guarantees. Gaps, illiquidity and polling can exceed any loss threshold.
+Initial stops are 6%. At +6%, stops tighten to estimated break-even including costs. After a 12% gain, a 6% trailing stop activates and never loosens. New entries also have a configurable fixed TP, default 24% (0 disables it). These defaults are not validated optimal thresholds. Trend reversals also exit; these are additional paper strategy rules compared with the quoted memecoin prompt's stop-only exits. Daily locks and pending partial exits block new entries. Stops are checked on cycles, with at least 60 seconds between cycles, not exchange-hosted guarantees. Gaps, illiquidity and polling can exceed any loss threshold. See [phone recovery and monitoring](PHONE-RECOVERY.md).
 
 ## DexScreener and missing evidence
 
