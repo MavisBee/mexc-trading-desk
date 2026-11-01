@@ -8,6 +8,7 @@ import {Store} from './storage';
 import {loadSettings,saveSettings} from './runtime-settings';
 import {liveReadiness} from './readiness';
 import {deskView} from './desk-view';
+import {profitCalendar} from './calendar';
 export {validateSettings} from './runtime-settings';
 
 function equal(a:string,b:string){const x=Buffer.from(a),y=Buffer.from(b);return x.length===y.length&&timingSafeEqual(x,y);}
@@ -24,16 +25,22 @@ const commands:Record<string,string[]>={refresh:['dist/doctor-run.js'],tick:['di
 export function createDashboard(options:{port?:number;dir?:string;webDir?:string;launch?: (action:string)=>void}={}){
   const port=options.port??4317,dir=options.dir??'data';const bootstrap=accessKey(dir),store=new Store(join(dir,'bot.sqlite'));
   const sessions=new Map<string,{csrf:string;expires:number;writes:number[]}>();let attempts:number[]=[];
-  let child:ChildProcess|undefined,busy=false,task='',lastResult='';const lastLaunch=new Map<string,number>();
+  let child:ChildProcess|undefined,busy=false,task='',lastResult='',closing=false;
+  let retry:ReturnType<typeof setTimeout>|undefined;
+  let desired=store.get<boolean>('fleetDesiredRunning')??process.env.DESK_AUTOSTART==='true';
+  const lastLaunch=new Map<string,number>();
   function launch(action:string){
     if(!Object.hasOwn(commands,action))throw Error('Unknown action');
     if(busy)throw Error('A task is already running');
     if(Date.now()-(lastLaunch.get(action)??0)<5000)throw Error('Wait five seconds before repeating this action');
     lastLaunch.set(action,Date.now());
+    if(action==='start'){desired=true;store.put('fleetDesiredRunning',true);if(retry)clearTimeout(retry);}
     if(options.launch){options.launch(action);return;}
     busy=true;task=action;lastResult='';
     try{const proc=spawn(process.execPath,commands[action],{cwd:process.cwd(),env:{...process.env,...loadSettings(dir),BOT_DRY_RUN:'true'},windowsHide:true,stdio:'ignore'});child=proc;
-      const finish=(message:string)=>{if(child===proc){busy=false;child=undefined;lastResult=message;}};
+      const finish=(message:string)=>{if(child===proc){busy=false;child=undefined;lastResult=message;
+        if(action==='start'&&desired&&!closing){lastResult+=' · automatic restart in 30 seconds';retry=setTimeout(()=>{if(!closing&&desired&&!busy){try{launch('start');}catch{lastResult='Automatic restart failed; inspect local service';}}},30000);}
+      }};
       proc.once('error',()=>finish('Task could not start'));
       proc.once('exit',code=>finish(code===0?'Completed':code===null?'Stopped':'Task failed; check settings or data freshness'));
     }catch{busy=false;child=undefined;throw Error('Task could not start');}
@@ -60,7 +67,7 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
       if(req.url?.startsWith('/api/')){
         if(!session||session.expires<Date.now()){sessions.delete(id);json(401,{error:'Open the desk using Start Trading Desk.cmd to sign in locally.'});return;}
         if(req.url==='/api/state'&&req.method==='GET'){
-          const desk=deskView(store);const events=desk.events;
+          const desk={...deskView(store),calendar:profitCalendar(store)};const events=desk.events;
           const fleet=store.get('fleetView')??null;const fleetStatus=store.get('fleetStatus')??null;
           json(200,{token:session.csrf,busy,task,lastResult,desk,fleet,fleetStatus,readiness:liveReadiness(store.get('latestDiagnostic')),funding:{status:'blocked',message:'No real transfer recommended. Fleet wallet moves are simulated only; real available funds are not reconciled.'},settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
         }
@@ -72,7 +79,7 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
         else if(req.url==='/api/action'){
           if(Object.keys(input).length!==1||typeof input.action!=='string')throw Error('Invalid action');
           if(input.action==='live'){json(409,{error:'Live trading is not implemented safely yet.',readiness:liveReadiness(store.get('latestDiagnostic'))});return;}
-          if(input.action==='stop'){child?.kill();}else launch(input.action);
+          if(input.action==='stop'){desired=false;store.put('fleetDesiredRunning',false);if(retry)clearTimeout(retry);child?.kill();}else launch(input.action);
         }else{json(404,{error:'Not found'});return;}
         json(200,{ok:true});return;
       }
@@ -82,7 +89,8 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
     }catch(e){if(!res.headersSent)json(400,{error:e instanceof Error&&/^(Invalid|Unknown|Stop|Set both|Paper position|Poll interval|Allocation|Wait|A task|JSON content|Request too|Task could)/.test(e.message)?e.message:'Request could not be completed'});else res.end();}
   });
   server.requestTimeout=10000;server.headersTimeout=10000;
-  server.on('close',()=>{child?.kill();sessions.clear();store.close();});
+  server.once('listening',()=>{if(desired){try{launch('start');}catch{lastResult='Automatic startup failed; inspect local service';}}});
+  server.on('close',()=>{closing=true;if(retry)clearTimeout(retry);child?.kill();sessions.clear();store.close();});
   return {server,port,bootstrap,dir};
 }
 export function startDashboard(){const app=createDashboard();

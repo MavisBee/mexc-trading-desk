@@ -15,6 +15,7 @@ export async function scanMarkets(client:PublicData,c:Catalog,worker:'spot-scout
  for(const market of selected){try{results.push(evaluate(worker,await observe(client,market,c.volumes[market.id])));}catch{results.push({worker,id:market.id,symbol:market.symbol,time:Date.now(),score:0,side:'long',eligible:false,reasons:['market_evidence_unavailable']});}}
  if(!selected.length)results.push({worker,id:worker+':empty',symbol:'No eligible market',time:Date.now(),score:0,side:'long',eligible:false,reasons:['no_verified_native_markets_above_1m_turnover']});return results;
 }
+// Archived Solana discovery implementation. Deliberately not called by the fleet.
 export async function scanTokens(client:PublicData,c:Catalog,round:number):Promise<Candidate[]>{
  const profiles=(await client.dex('/token-profiles/latest/v1')).filter((p:any)=>p.chainId==='solana'&&/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(p.tokenAddress));
  const unique=[...new Set(profiles.map((p:any)=>String(p.tokenAddress)))].slice(0,30);const results:Candidate[]=[];
@@ -32,4 +33,20 @@ export async function scanTokens(client:PublicData,c:Catalog,round:number):Promi
   }catch{result.reasons.push('dex_or_candle_evidence_unavailable');}results.push(result);
  }
  if(!results.length)results.push({worker:'token-scout',id:'dex:empty',symbol:'No profiles returned',time:Date.now(),score:0,side:'long',eligible:false,reasons:['no_solana_profiles_in_sample']});return results;
+}
+const opportunityAssets=new Set(['SHIB','PEPE','FLOKI','BABYDOGE','TURBO','MEME','LINK','UNI','AAVE','ATOM','NEAR','SUI','ARB','OP','INJ']);
+export async function scanOpportunities(client:PublicData,c:Catalog,round:number):Promise<Candidate[]>{
+ const pool=[...c.spot,...c.futures].filter(m=>opportunityAssets.has(m.base)&&(c.volumes[m.id]??0)>=1000000).sort((a,b)=>c.volumes[b.id]-c.volumes[a.id]);const results:Candidate[]=[];
+ for(let i=0;i<Math.min(3,pool.length);i++){
+  const market=pool[(round*3+i)%pool.length];try{
+   const o=await observe(client,market,c.volumes[market.id]),candidate=evaluate('opportunity-scout',o);
+   const addresses=[...new Set(c.spot.filter(m=>m.base===market.base&&/^0x[a-fA-F0-9]{40}$/.test(m.address??'')).map(m=>m.address!.toLowerCase()))];
+   let dex:Record<string,unknown>={status:'No unique MEXC EVM contract available; DEX comparison unavailable'};
+   if(addresses.length===1){const address=addresses[0],chains=['ethereum','bsc','base'];const reads=await Promise.allSettled(chains.map(chain=>client.dex('/token-pairs/v1/'+chain+'/'+address)));const pairs=reads.flatMap((r,index)=>r.status==='fulfilled'?r.value.filter((p:any)=>p.chainId===chains[index]&&String(p.baseToken?.address).toLowerCase()===address):[]).filter((p:any)=>Number.isFinite(p.liquidity?.usd)&&Number.isFinite(Number(p.priceUsd))&&Number(p.priceUsd)>0).sort((a:any,b:any)=>b.liquidity.usd-a.liquidity.usd);
+    const pair=pairs[0];if(pair)dex={status:'Exact exchange contract address match; chain not independently verified. Context only, not a safety certification.',address,chain:pair.chainId,pair:pair.pairAddress,liquidity:pair.liquidity.usd,volume24:pair.volume?.h24??null,buys1h:pair.txns?.h1?.buys??null,sells1h:pair.txns?.h1?.sells??null,dexPrice:Number(pair.priceUsd),mexcPrice:o.price,priceDifferencePercent:(Number(pair.priceUsd)/o.price-1)*100,observedAt:Date.now()};else dex={status:'No matching DEX pair observed',address};
+   }
+   candidate.evidence={...candidate.evidence,dex,whaleActivity:'Unverified: no wallet-labelled transfers or holder data. Order-book size and buy counts do not establish whale activity.'};results.push(candidate);
+  }catch{results.push({worker:'opportunity-scout',id:market.id,symbol:market.symbol,time:Date.now(),score:0,side:'long',eligible:false,reasons:['market_evidence_unavailable']});}
+ }
+ if(!results.length)results.push({worker:'opportunity-scout',id:'opportunity:empty',symbol:'No eligible listing',time:Date.now(),score:0,side:'long',eligible:false,reasons:['no_watchlist_markets_above_1m_turnover']});return results;
 }

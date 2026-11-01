@@ -4,11 +4,11 @@ import {acquireProcessLock} from './process-lock';
 import {installShutdownHandlers,isShuttingDown} from './signals';
 import {sleep} from './backoff';
 import {PublicData,observe} from './fleet/data';
-import {catalog,scanMarkets,scanTokens,type Catalog} from './fleet/scanners';
+import {catalog,scanMarkets,scanOpportunities,type Catalog} from './fleet/scanners';
 import {newPortfolio,validatePortfolio,equity,riskCheck,openProposal,closePosition,exitSignal,updateFunding,fresh,type FleetPortfolio} from './fleet/portfolio';
 import type {Candidate,Observation,Worker} from './fleet/types';
 import {evaluate} from './fleet/strategy';
-const workers:Worker[]=['spot-scout','futures-scout','token-scout'];
+const workers:Worker[]=['spot-scout','futures-scout','opportunity-scout'];
 export async function runFleet(once=process.argv.includes('--once')){
  if(process.env.BOT_DRY_RUN==='false')throw Error('Three-worker fleet is paper-only');
  const release=acquireProcessLock('paper-bot');const store=new Store();const client=new PublicData();
@@ -17,6 +17,7 @@ export async function runFleet(once=process.argv.includes('--once')){
   let portfolio=store.get<FleetPortfolio>('fleetPortfolio')??newPortfolio(legacy?.equity??Number(process.env.PAPER_EQUITY_USDT??5));validatePortfolio(portfolio);
   let round=store.get<number>('fleetRound')??0,cat:Catalog|undefined;let previousKeys=store.get<Record<string,string>>('fleetDecisionKeys')??{};
   let stats=store.get<Record<Worker,{evaluated:number;proposals:number;blocked:number}>>('fleetStats')??Object.fromEntries(workers.map(w=>[w,{evaluated:0,proposals:0,blocked:0}])) as Record<Worker,{evaluated:number;proposals:number;blocked:number}>;
+  for(const worker of workers)stats[worker]??={evaluated:0,proposals:0,blocked:0};
   const saveStatus=(status:string,details:Record<string,unknown>={})=>store.put('fleetStatus',{status,time:Date.now(),round,workers,stats,...details});
   let persistenceFailed=false;
   const persist=(fn:()=>void)=>{try{store.transaction(fn);}catch{persistenceFailed=true;throw Error('Fleet persistence failure');}};
@@ -33,7 +34,8 @@ export async function runFleet(once=process.argv.includes('--once')){
     for(const p of [...portfolio.positions]){const o=marks.get(p.market.id);if(!fresh(o,Date.now()))continue;const reason=exitSignal(p,o,portfolio.risk?.locked===true);if(reason){try{events.push({kind:'fleet_close',payload:closePosition(portfolio,p,o,reason)});}catch{p.exitReason=reason;events.push({kind:'fleet_exit_blocked',payload:{symbol:p.market.symbol,reason:'Exit depth unavailable; position remains open'}});}}}
     // Persist exits before slower scouting. A crash cannot resurrect a completed paper exit.
     persist(()=>{store.put('fleetPortfolio',portfolio);for(const e of events)store.event(e.kind,e.payload);});events.length=0;
-    const scans=await Promise.allSettled([scanMarkets(client,cat,'spot-scout',round),scanMarkets(client,cat,'futures-scout',round),scanTokens(client,cat,round)]);
+    // Solana scout is disabled. Third worker checks MEXC-listed memes and other liquid tokens.
+    const scans=await Promise.allSettled([scanMarkets(client,cat,'spot-scout',round),scanMarkets(client,cat,'futures-scout',round),scanOpportunities(client,cat,round)]);
     const candidates:Candidate[]=scans.flatMap((r,i)=>r.status==='fulfilled'?r.value:[{worker:workers[i],id:workers[i]+':error',symbol:'Data unavailable',time:Date.now(),score:0,side:'long' as const,eligible:false,reasons:['worker_data_source_unavailable']}]);
     // Re-mark held positions after scanning; an old quote cannot approve spending.
     for(const p of portfolio.positions){try{marks.set(p.market.id,await observe(client,p.market,cat.volumes[p.market.id]??0));}catch{marks.delete(p.market.id);}}
@@ -60,7 +62,7 @@ export async function runFleet(once=process.argv.includes('--once')){
     round++;
     persist(()=>{
      store.put('fleetPortfolio',portfolio);store.put('fleetRound',round);store.put('fleetStats',stats);store.put('fleetDecisionKeys',previousKeys);
-     store.put('fleetView',{time:Date.now(),equity:value,portfolio,positions:positionViews,candidates,stats,round,allocation:Number(process.env.RISK_RISK_PERCENT??1),coverage:{spot:cat!.spot.filter(m=>['BTC','ETH','SOL','XRP','DOGE','LTC','ADA','AVAX','DOT','BCH'].includes(m.base)).length,futures:cat!.futures.length,dex:'Rotating sample of latest Solana profiles; not an exhaustive new-launch feed'},assumptions:'Paper only. Metadata fee estimates, observed depth, 0.05% additional slippage, estimated funding. No latency/queue or full liquidation model.'});
+     store.put('fleetView',{time:Date.now(),equity:value,portfolio,positions:positionViews,candidates,stats,round,allocation:Number(process.env.RISK_RISK_PERCENT??1),coverage:{spot:cat!.spot.filter(m=>['BTC','ETH','XRP','DOGE','LTC','ADA','AVAX','DOT','BCH'].includes(m.base)).length,futures:cat!.futures.length,dex:'Exact MEXC EVM address context for listed opportunity markets; Solana disabled'},assumptions:'Paper only. Metadata fee estimates, observed depth, 0.05% additional slippage, estimated funding. No latency/queue or full liquidation model.'});
      if(value!==null)store.event('fleet_equity',{equity:value});for(const e of events)store.event(e.kind,e.payload);saveStatus(value===null?'valuation blocked':'waiting',{message:'Scan complete. Waiting for next cycle; real orders remain disabled.'});
     });
     console.log(JSON.stringify({round,equity:value,positions:portfolio.positions.length,candidates:candidates.length,live:false}));

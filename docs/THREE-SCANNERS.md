@@ -2,7 +2,7 @@
 
 Start the demo from the local dashboard, or run `npm run fleet`. Run one cycle with `npm run fleet:once`. The computer and process must stay running. This update does not enable live execution.
 
-The spot and futures scouts rotate through BTC, ETH, SOL, XRP, DOGE, LTC, ADA, AVAX, DOT and BCH, checking up to three eligible markets each per cycle. Eligibility requires supported exchange metadata and at least 1 million USDT daily turnover. Futures uses 1× notional collateral and can simulate longs or shorts. The Solana scout samples four recent DexScreener token profiles each cycle. Profiles are not an exhaustive stream of new launches.
+The spot and futures scouts rotate through BTC, ETH, XRP, DOGE, LTC, ADA, AVAX, DOT and BCH, checking up to three eligible markets each per cycle. Eligibility requires supported exchange metadata and at least 1 million USDT daily turnover. Futures uses 1× notional collateral and can simulate longs or shorts. Solana discovery and SOL entries are disabled. The third scanner checks up to three MEXC-listed meme or momentum markets across both venues: SHIB, PEPE, FLOKI, BABYDOGE, TURBO, MEME, LINK, UNI, AAVE, ATOM, NEAR, SUI, ARB, OP and INJ. Watchlist membership is not a claim of investment quality or safety.
 
 All three submit candidates to one executor and SQLite ledger. They do not each receive a separate $5. There is a maximum of three open positions and no duplicate underlying asset across venues. Paper cash may move between simulated spot and futures wallets; no actual transfer or withdrawal endpoint is available.
 
@@ -16,9 +16,9 @@ Initial stops are 6%. After a 12% gain, a 6% trailing stop activates and never l
 
 ## DexScreener and missing evidence
 
-The token scout checks exact Solana address, supported DEX, age 30 minutes–72 hours, market cap $300k–$20m, liquidity $40k, hourly volume $50k and hourly rise below 80%. It requires an exact exchange contract-address match, not a ticker match, before combining exchange candles with DEX data.
+The opportunity scanner compares DexScreener liquidity, volume, buy/sell counts and price against MEXC when exchange metadata supplies a unique EVM contract address. It checks Ethereum, BSC and Base and displays the highest-liquidity exact-address match. Chain identity is not independently certified, so this is context only; it does not alter entry scores or authorize trades. Missing DEX data remains labelled unavailable. All paper entries still require fresh MEXC candles, order books, metadata and the shared risk controller.
 
-Token entries remain blocked: mint/freeze authority, LP lock/burn, holder concentration, developer holdings/history and bundled supply are not independently verified. DexScreener alone cannot establish those properties. Unique buyers, holder growth and smart-wallet identification are also not implemented. This does not implement the complete quoted six-agent memecoin system or on-chain swap execution.
+The archived Solana implementation remains in source but is not called. Its missing authority, LP, holder, developer and bundle checks still prevent entries if evaluated independently. Whale identity, holder growth and smart-wallet identification are not implemented; book size or buy counts do not prove whale activity. This does not implement the complete quoted six-agent memecoin system or on-chain swap execution.
 
 ## Paper accuracy and readiness
 

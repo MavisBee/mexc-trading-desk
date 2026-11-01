@@ -1,5 +1,5 @@
 export type Venue='spot'|'futures';
-export type Worker='spot-scout'|'futures-scout'|'token-scout';
+export type Worker='spot-scout'|'futures-scout'|'token-scout'|'opportunity-scout';
 export type Side='long'|'short';
 export interface Market {id:string;symbol:string;base:string;venue:Venue;step:number;minQty:number;maxQty:number;minNotional:number;maxNotional?:number;fee:number;contractSize:number;address?:string;}
 export interface Observation {market:Market;time:number;price:number;bids:[number,number][];asks:[number,number][];closes:number[];candle:number;volume24:number;funding?:{rate:number;next:number;cycle:number};dex?:Record<string,unknown>;}

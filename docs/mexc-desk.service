@@ -1,0 +1,33 @@
+[Unit]
+Description=MEXC paper trading desk and supervised scanners
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=mexcdesk
+Group=mexcdesk
+WorkingDirectory=/opt/mexc-trading-desk
+ExecStart=/usr/bin/node /opt/mexc-trading-desk/dist/dashboard.js
+Environment=NODE_ENV=production
+Environment=DESK_AUTOSTART=true
+Environment=BOT_DRY_RUN=true
+Restart=on-failure
+RestartSec=30
+TimeoutStopSec=30
+KillMode=control-group
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/mexc-trading-desk/data /opt/mexc-trading-desk/logs
+RestrictSUIDSGID=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+
+[Install]
+WantedBy=multi-user.target

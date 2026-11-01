@@ -1,6 +1,6 @@
 import {parseKlines} from '../api/market';
 import type {Market,Observation} from './types';
-export const nativeAssets=new Set(['BTC','ETH','SOL','XRP','DOGE','LTC','ADA','AVAX','DOT','BCH']);
+export const nativeAssets=new Set(['BTC','ETH','XRP','DOGE','LTC','ADA','AVAX','DOT','BCH']);
 const fixed=new Set(['/api/v3/exchangeInfo','/api/v3/ticker/24hr','/api/v3/depth','/api/v3/klines','/api/v1/contract/detail','/api/v1/contract/ticker']);
 export class PublicData {
  constructor(private request:typeof fetch=fetch){}
@@ -11,7 +11,7 @@ export class PublicData {
   const data=await r.json() as any;if(path.startsWith('/api/v1/')){if(data.success!==true)throw Error('Invalid futures response');return data.data;}return data;
  }
  async dex(path:string){
-  if(path!=='/token-profiles/latest/v1'&&!/^\/token-pairs\/v1\/solana\/[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(path))throw Error('DEX endpoint not allowed');
+  if(path!=='/token-profiles/latest/v1'&&!/^\/token-pairs\/v1\/solana\/[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(path)&&!/^\/token-pairs\/v1\/(ethereum|bsc|base)\/0x[a-fA-F0-9]{40}$/.test(path))throw Error('DEX endpoint not allowed');
   const r=await this.request('https://api.dexscreener.com'+path,{method:'GET',redirect:'error',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('DEX service HTTP '+r.status);const data=await r.json();if(!Array.isArray(data))throw Error('Invalid DEX data');return data;
  }
 }

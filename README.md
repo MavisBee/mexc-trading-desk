@@ -1,5 +1,8 @@
 # MEXC paper trading bot
 
+**Current update:** Solana discovery is disabled. Three active workers cover established spot, established futures, and a listed meme/momentum watchlist across both venues. The latter uses exact MEXC EVM addresses for DEX context where available; chain identity and whale activity remain unverified. DEX context is not a safety certificate or an entry signal. Earlier Solana descriptions below are historical. The new P&L calendar and server deployment guide are in [Always-on setup](docs/ALWAYS-ON.md).
+
+
 **Three-scanner update:** Dashboard Start demo now runs coordinated spot, futures and Solana token scouts with one paper ledger. See [scope, rules and limitations](docs/THREE-SCANNERS.md). Simulated fills include estimated fees, depth, slippage and funding. Token execution is blocked on missing independent safety evidence. Live remains disabled.
 
 The current dashboard has separate Overview, Activity and Settings views. Demo sizing defaults to `RISK_SIZING_MODE=equity`: the allocation percentage scales with current equity, so the initial 5 USDT is not a permanent cap. The optional fixed mode applies `RISK_MAX_POSITION_USDT`. The daily allowance remains 10% of that day's first observed equity; intraday profits do not enlarge it. Older phase notes below mentioning a permanent 5 USDT cap are superseded.
