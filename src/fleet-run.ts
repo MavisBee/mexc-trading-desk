@@ -1,4 +1,5 @@
 import './env';
+import {recordCounterfactuals} from './counterfactual';
 import {Store} from './storage';
 import {acquireProcessLock} from './process-lock';
 import {installShutdownHandlers,isShuttingDown} from './signals';
@@ -69,6 +70,7 @@ export async function runFleet(once=process.argv.includes('--once')){
     if(Object.keys(previousKeys).length>1000)previousKeys=Object.fromEntries(candidates.map(c=>[c.id,previousKeys[c.id]]));
     let value:number|null=null;try{value=equity(portfolio,marks,Date.now());}catch{}
     const positionViews=portfolio.positions.map(p=>{const o=marks.get(p.market.id),valid=fresh(o,Date.now());return {...p,currentPrice:valid?o.price:null,unrealized:valid?(o.price-p.entry)*p.qty*(p.side==='long'?1:-1):null};});
+    recordCounterfactuals(store,candidates);
     round++;
     persist(()=>{
      store.put('fleetPortfolio',portfolio);store.put('fleetRound',round);store.put('fleetStats',stats);store.put('fleetDecisionKeys',previousKeys);
