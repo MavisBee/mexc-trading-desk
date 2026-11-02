@@ -6,3 +6,5 @@
 /* Coordinated scanner overview */
 .worker-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin:20px 0}.worker-grid article{padding:16px;border:1px solid #31443c;border-radius:12px}.worker-grid h3{margin:0 0 10px}.worker-grid p{font-size:13px;color:#a9b8af}#candidates td{vertical-align:top}#candidates details{max-width:650px}#candidates pre{max-height:260px;overflow:auto;font-size:12px}@media(max-width:800px){.worker-grid{grid-template-columns:1fr}}
 .pnl-calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:8px;min-width:600px}.pnl-calendar article{padding:12px 8px;border:1px solid #31443c;border-radius:8px;min-height:100px}.pnl-calendar p{font-size:12px;overflow-wrap:anywhere}.pnl-calendar summary{font-size:11px}.pnl-calendar>strong{text-align:center;font-size:12px}[data-page=calendar] .panel{overflow-x:auto}
+
+[data-page=research] .panel{overflow-x:auto}#selected-rows td:last-child{min-width:260px;white-space:pre-line}#selected-rows td{max-width:320px;overflow-wrap:anywhere}

@@ -1,5 +1,7 @@
 # Hypothetical trade tickets
 
+This document describes the archived v1 experiment. New selected setups use the sequence, calendar and restart rules in [Local research and handover](LOCAL-RESEARCH-AND-HANDOVER.md). Old records remain saved and no longer receive observations.
+
 What-if trade tickets are independent $5 scenarios, not orders, actual account balances or allocations from the shared paper portfolio. They use fresh sampled bid/ask quotes, record an entry time, initial 6% SL and TP levels at +6%, +12%, +18%. TP1 and TP2 each close 25% of original quantity; TP3 closes the remaining half. After TP1 the remaining stop tightens toward estimated break-even; after TP2 it may trail by 6%. The preset is an unvalidated research assumption, not an optimized strategy or recommendation.
 
 Spot supports hypothetical long only. Futures records both directions regardless of the score. One pending ticket per market/side is allowed, and the same completed candle cannot recreate a ticket after it closes. Records survive restart and migration via the SQLite database. Earlier horizon comparisons remain available separately.

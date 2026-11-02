@@ -1,6 +1,6 @@
 import './env';
 import {monitorDuring} from './monitor-during';
-import {recordTickets} from './scenario-tickets';
+import {advanceSelectedTickets,selectTickets,selectedMarkets,recordResearchRuntime} from './selected-tickets';
 import {recordCounterfactuals} from './counterfactual';
 import {Store} from './storage';
 import {acquireProcessLock} from './process-lock';
@@ -31,13 +31,18 @@ export async function runFleet(once=process.argv.includes('--once')){
   const monitor=async()=>{
    if(isShuttingDown())return;
    const started=Date.now(),marks=new Map<string,Observation>(),events:{kind:string;payload:Record<string,unknown>}[]=[];
-   const observations=await Promise.allSettled(portfolio.positions.map(p=>observe(client,p.market,cat?.volumes[p.market.id]??0)));
+   try{advanceSelectedTickets(store,[]);}catch{persistenceFailed=true;throw Error('Research persistence failed');}
+   const researchMarkets=selectedMarkets(store);
+   const markets=new Map([...portfolio.positions.map(p=>({market:p.market,volume24:cat?.volumes[p.market.id]??0})),...researchMarkets].map(p=>[p.market.id,p]));
+   const observations=await Promise.allSettled([...markets.values()].map(p=>observe(client,p.market,cat?.volumes[p.market.id]??p.volume24)));
    for(const r of observations)if(r.status==='fulfilled')marks.set(r.value.market.id,r.value);
+   try{advanceSelectedTickets(store,[...marks.values()]);recordResearchRuntime(store);store.put('selectedResearchMonitor',{time:Date.now(),requested:researchMarkets.length,valid:researchMarkets.filter(p=>marks.has(p.market.id)).length});}catch{persistenceFailed=true;throw Error('Research persistence failed');}
    for(const p of portfolio.positions){const o=marks.get(p.market.id);if(fresh(o,Date.now())){const amount=updateFunding(portfolio,p,o,Date.now());if(amount)events.push({kind:'fleet_funding',payload:{symbol:p.market.symbol,amount,reason:'Estimated funding during protective check'}});}}
    if(portfolio.positions.every(p=>fresh(marks.get(p.market.id),Date.now())))riskCheck(portfolio,marks,Date.now());
    for(const p of [...portfolio.positions]){const o=marks.get(p.market.id);if(!fresh(o,Date.now()))continue;const oldStop=p.stop,reason=exitSignal(p,o,portfolio.risk?.locked===true);if(oldStop!==p.stop)events.push({kind:'fleet_stop_moved',payload:{symbol:p.market.symbol,oldStop,stop:p.stop,reason:'Protective check tightened stop'}});if(reason){try{events.push({kind:'fleet_close',payload:closePosition(portfolio,p,o,reason)});}catch{p.exitReason=reason;events.push({kind:'fleet_exit_blocked',payload:{symbol:p.market.symbol,reason:'Insufficient executable depth'}});}}}
    persist(()=>{store.put('fleetPortfolio',portfolio);const view=store.get<any>('fleetView');if(view){let value:number|null=null;try{value=equity(portfolio,marks,Date.now());}catch{}store.put('fleetView',{...view,monitorTime:Date.now(),equity:value,portfolio,positions:portfolio.positions.map(p=>{const o=marks.get(p.market.id),valid=fresh(o,Date.now());return {...p,currentPrice:valid?o.price:null,unrealized:valid?(o.price-p.entry)*p.qty*(p.side==='long'?1:-1):null};})});}store.put('protectiveMonitor',{started,completed:Date.now(),targetMs:5000,positions:portfolio.positions.length,validQuotes:marks.size,failures:observations.filter(r=>r.status==='rejected').length});for(const e of events)store.event(e.kind,e.payload);});
   };
+  await monitor();
   do{
    try{
     store.put('fleetHeartbeat',Date.now());saveStatus('scanning',{message:'Three workers collecting public evidence. One shared paper ledger.'});
@@ -53,10 +58,11 @@ export async function runFleet(once=process.argv.includes('--once')){
     // Catalog failure must not prevent checking protective exits on existing positions.
     if(!cat||Date.now()-cat.time>300000)cat=await monitorDuring(catalog(client),monitor);
     // Solana scout is disabled. Third worker checks MEXC-listed memes and other liquid tokens.
-    const recordScan=(items:Candidate[])=>{try{recordCounterfactuals(store,items);recordTickets(store,items);}catch{persistenceFailed=true;throw Error("Research persistence failed");}return items;};
+    const recordScan=(items:Candidate[])=>{try{recordCounterfactuals(store,items);}catch{persistenceFailed=true;throw Error("Research persistence failed");}return items;};
     const scans=await monitorDuring(Promise.allSettled([scanMarkets(client,cat,'spot-scout',round).then(recordScan),scanMarkets(client,cat,'futures-scout',round).then(recordScan),scanOpportunities(client,cat,round).then(recordScan)]),monitor);
     if(persistenceFailed)throw Error("Research persistence failed");
     const candidates:Candidate[]=scans.flatMap((r,i)=>r.status==='fulfilled'?r.value:[{worker:workers[i],id:workers[i]+':error',symbol:'Data unavailable',time:Date.now(),score:0,side:'long' as const,eligible:false,reasons:['worker_data_source_unavailable']}]);
+    try{selectTickets(store,candidates);}catch{persistenceFailed=true;throw Error('Research persistence failed');}
     // Re-mark held positions after scanning; an old quote cannot approve spending.
     for(const p of portfolio.positions){try{marks.set(p.market.id,await observe(client,p.market,cat.volumes[p.market.id]??0));}catch{marks.delete(p.market.id);}}
     fullyMarked=portfolio.positions.every(p=>fresh(marks.get(p.market.id),Date.now()));
