@@ -41,7 +41,7 @@ export async function runFleet(once=process.argv.includes('--once')){
     // Catalog failure must not prevent checking protective exits on existing positions.
     if(!cat||Date.now()-cat.time>300000)cat=await catalog(client);
     // Solana scout is disabled. Third worker checks MEXC-listed memes and other liquid tokens.
-    const recordScan=(items:Candidate[])=>{persist(()=>recordCounterfactuals(store,items));return items;};
+    const recordScan=(items:Candidate[])=>{try{recordCounterfactuals(store,items);}catch{persistenceFailed=true;throw Error("Research persistence failed");}return items;};
     const scans=await Promise.allSettled([scanMarkets(client,cat,'spot-scout',round).then(recordScan),scanMarkets(client,cat,'futures-scout',round).then(recordScan),scanOpportunities(client,cat,round).then(recordScan)]);
     if(persistenceFailed)throw Error("Research persistence failed");
     const candidates:Candidate[]=scans.flatMap((r,i)=>r.status==='fulfilled'?r.value:[{worker:workers[i],id:workers[i]+':error',symbol:'Data unavailable',time:Date.now(),score:0,side:'long' as const,eligible:false,reasons:['worker_data_source_unavailable']}]);
