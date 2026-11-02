@@ -9,6 +9,7 @@ import {loadSettings,saveSettings} from './runtime-settings';
 import {liveReadiness} from './readiness';
 import {deskView} from './desk-view';
 import {profitCalendar} from './calendar';
+import {runReplay} from './replay';
 import {researchView} from './counterfactual';
 import {askDesk} from './ai/desk-chat';
 import {connectionView} from './connectivity';
@@ -29,6 +30,7 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
   const port=options.port??4317,dir=options.dir??'data';const bootstrap=accessKey(dir),store=new Store(join(dir,'bot.sqlite'));
   const sessions=new Map<string,{csrf:string;expires:number;writes:number[]}>();let attempts:number[]=[];
   let child:ChildProcess|undefined,busy=false,task='',lastResult='',closing=false;
+  let replayBusy=false,replayLast=0;
   let retry:ReturnType<typeof setTimeout>|undefined;
   let desired=store.get<boolean>('fleetDesiredRunning')??process.env.DESK_AUTOSTART==='true';
   const lastLaunch=new Map<string,number>();
@@ -72,12 +74,13 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
         if(req.url==='/api/state'&&req.method==='GET'){
           const desk={...deskView(store),calendar:profitCalendar(store),connections:connectionView(store)};const events=desk.events;
           const fleet=store.get('fleetView')??null;const fleetStatus=store.get('fleetStatus')??null;
-          json(200,{research:researchView(store),chat:store.get('deskChat')??[],token:session.csrf,busy,task,lastResult,desk,fleet,fleetStatus,readiness:liveReadiness(store.get('latestDiagnostic')),funding:{status:'blocked',message:'No real transfer recommended. Fleet wallet moves are simulated only; real available funds are not reconciled.'},settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
+          json(200,{replayBusy,replay:store.get('latestReplay')??null,protectiveMonitor:store.get('protectiveMonitor')??null,research:researchView(store),chat:store.get('deskChat')??[],token:session.csrf,busy,task,lastResult,desk,fleet,fleetStatus,readiness:liveReadiness(store.get('latestDiagnostic')),funding:{status:'blocked',message:'No real transfer recommended. Fleet wallet moves are simulated only; real available funds are not reconciled.'},settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
         }
         if(req.method!=='POST'){json(405,{error:'Method not allowed'});return;}
         if(req.headers.origin!==origin||typeof req.headers['x-dashboard-token']!=='string'||!equal(req.headers['x-dashboard-token'],session.csrf)){json(403,{error:'Invalid session request'});return;}
         session.writes=session.writes.filter(t=>Date.now()-t<60000);if(session.writes.length>=30){json(429,{error:'Too many requests'});return;}session.writes.push(Date.now());
         const input=await body(req);
+        if(req.url==='/api/replay'){if(replayBusy||Date.now()-replayLast<60000)throw Error('Wait one minute between replay requests');replayBusy=true;replayLast=Date.now();try{json(200,{report:await runReplay(store,input)});}finally{replayBusy=false;}return;}
         if(req.url==='/api/chat'){const reply=await askDesk(store,input.question,busy&&task==='start');json(200,{reply});return;}
         if(req.url==='/api/settings'){if(busy)throw Error('Stop the paper bot before saving settings');const saved=saveSettings(input,dir);store.event('settings_updated',saved);}
         else if(req.url==='/api/action'){
@@ -90,7 +93,7 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
       const paths:Record<string,[string,string]>={'/':['index.html','text/html'],'/app.js':['app.js','text/javascript'],'/style.css':['style.css','text/css']};
       if(req.method!=='GET'||!Object.hasOwn(paths,req.url??'')){json(404,{error:'Not found'});return;}
       const file=paths[req.url!];res.writeHead(200,{'Content-Type':file[1]});res.end(readFileSync(resolve(options.webDir??'web',file[0])));
-    }catch(e){if(!res.headersSent)json(400,{error:e instanceof Error&&/^(Chat unavailable|Invalid|Unknown|Stop|Set DEEPSEEK|Set both|Paper position|Poll interval|Allocation|Wait|A task|JSON content|Request too|Task could)/.test(e.message)?e.message:'Request could not be completed'});else res.end();}
+    }catch(e){if(!res.headersSent)json(400,{error:e instanceof Error&&/^(Replay|Chat unavailable|Invalid|Unknown|Stop|Set DEEPSEEK|Set both|Paper position|Poll interval|Allocation|Wait|A task|JSON content|Request too|Task could)/.test(e.message)?e.message:'Request could not be completed'});else res.end();}
   });
   server.requestTimeout=10000;server.headersTimeout=10000;
   server.once('listening',()=>{if(desired){try{launch('start');}catch{lastResult='Automatic startup failed; inspect local service';}}});
