@@ -1,5 +1,6 @@
 import './env';
 import {monitorDuring} from './monitor-during';
+import {recordTickets} from './scenario-tickets';
 import {recordCounterfactuals} from './counterfactual';
 import {Store} from './storage';
 import {acquireProcessLock} from './process-lock';
@@ -52,7 +53,7 @@ export async function runFleet(once=process.argv.includes('--once')){
     // Catalog failure must not prevent checking protective exits on existing positions.
     if(!cat||Date.now()-cat.time>300000)cat=await monitorDuring(catalog(client),monitor);
     // Solana scout is disabled. Third worker checks MEXC-listed memes and other liquid tokens.
-    const recordScan=(items:Candidate[])=>{try{recordCounterfactuals(store,items);}catch{persistenceFailed=true;throw Error("Research persistence failed");}return items;};
+    const recordScan=(items:Candidate[])=>{try{recordCounterfactuals(store,items);recordTickets(store,items);}catch{persistenceFailed=true;throw Error("Research persistence failed");}return items;};
     const scans=await monitorDuring(Promise.allSettled([scanMarkets(client,cat,'spot-scout',round).then(recordScan),scanMarkets(client,cat,'futures-scout',round).then(recordScan),scanOpportunities(client,cat,round).then(recordScan)]),monitor);
     if(persistenceFailed)throw Error("Research persistence failed");
     const candidates:Candidate[]=scans.flatMap((r,i)=>r.status==='fulfilled'?r.value:[{worker:workers[i],id:workers[i]+':error',symbol:'Data unavailable',time:Date.now(),score:0,side:'long' as const,eligible:false,reasons:['worker_data_source_unavailable']}]);

@@ -9,6 +9,7 @@ import {loadSettings,saveSettings} from './runtime-settings';
 import {liveReadiness} from './readiness';
 import {deskView} from './desk-view';
 import {profitCalendar} from './calendar';
+import {ticketView} from './scenario-tickets';
 import {runReplay} from './replay';
 import {researchView} from './counterfactual';
 import {askDesk} from './ai/desk-chat';
@@ -74,7 +75,7 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
         if(req.url==='/api/state'&&req.method==='GET'){
           const desk={...deskView(store),calendar:profitCalendar(store),connections:connectionView(store)};const events=desk.events;
           const fleet=store.get('fleetView')??null;const fleetStatus=store.get('fleetStatus')??null;
-          json(200,{replayBusy,replay:store.get('latestReplay')??null,protectiveMonitor:store.get('protectiveMonitor')??null,research:researchView(store),chat:store.get('deskChat')??[],token:session.csrf,busy,task,lastResult,desk,fleet,fleetStatus,readiness:liveReadiness(store.get('latestDiagnostic')),funding:{status:'blocked',message:'No real transfer recommended. Fleet wallet moves are simulated only; real available funds are not reconciled.'},settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
+          json(200,{tickets:ticketView(store),replayBusy,replay:store.get('latestReplay')??null,protectiveMonitor:store.get('protectiveMonitor')??null,research:researchView(store),chat:store.get('deskChat')??[],token:session.csrf,busy,task,lastResult,desk,fleet,fleetStatus,readiness:liveReadiness(store.get('latestDiagnostic')),funding:{status:'blocked',message:'No real transfer recommended. Fleet wallet moves are simulated only; real available funds are not reconciled.'},settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
         }
         if(req.method!=='POST'){json(405,{error:'Method not allowed'});return;}
         if(req.headers.origin!==origin||typeof req.headers['x-dashboard-token']!=='string'||!equal(req.headers['x-dashboard-token'],session.csrf)){json(403,{error:'Invalid session request'});return;}
