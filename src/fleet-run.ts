@@ -41,7 +41,9 @@ export async function runFleet(once=process.argv.includes('--once')){
     // Catalog failure must not prevent checking protective exits on existing positions.
     if(!cat||Date.now()-cat.time>300000)cat=await catalog(client);
     // Solana scout is disabled. Third worker checks MEXC-listed memes and other liquid tokens.
-    const scans=await Promise.allSettled([scanMarkets(client,cat,'spot-scout',round),scanMarkets(client,cat,'futures-scout',round),scanOpportunities(client,cat,round)]);
+    const recordScan=(items:Candidate[])=>{persist(()=>recordCounterfactuals(store,items));return items;};
+    const scans=await Promise.allSettled([scanMarkets(client,cat,'spot-scout',round).then(recordScan),scanMarkets(client,cat,'futures-scout',round).then(recordScan),scanOpportunities(client,cat,round).then(recordScan)]);
+    if(persistenceFailed)throw Error("Research persistence failed");
     const candidates:Candidate[]=scans.flatMap((r,i)=>r.status==='fulfilled'?r.value:[{worker:workers[i],id:workers[i]+':error',symbol:'Data unavailable',time:Date.now(),score:0,side:'long' as const,eligible:false,reasons:['worker_data_source_unavailable']}]);
     // Re-mark held positions after scanning; an old quote cannot approve spending.
     for(const p of portfolio.positions){try{marks.set(p.market.id,await observe(client,p.market,cat.volumes[p.market.id]??0));}catch{marks.delete(p.market.id);}}
@@ -70,7 +72,6 @@ export async function runFleet(once=process.argv.includes('--once')){
     if(Object.keys(previousKeys).length>1000)previousKeys=Object.fromEntries(candidates.map(c=>[c.id,previousKeys[c.id]]));
     let value:number|null=null;try{value=equity(portfolio,marks,Date.now());}catch{}
     const positionViews=portfolio.positions.map(p=>{const o=marks.get(p.market.id),valid=fresh(o,Date.now());return {...p,currentPrice:valid?o.price:null,unrealized:valid?(o.price-p.entry)*p.qty*(p.side==='long'?1:-1):null};});
-    recordCounterfactuals(store,candidates);
     round++;
     persist(()=>{
      store.put('fleetPortfolio',portfolio);store.put('fleetRound',round);store.put('fleetStats',stats);store.put('fleetDecisionKeys',previousKeys);

@@ -15,6 +15,7 @@ export function recordCounterfactuals(s:Store,candidates:Candidate[],now=Date.no
  setup(s);
  const observations=new Map(candidates.filter(c=>c.observation&&valid(c.observation,now)).map(c=>[c.observation!.market.id,c.observation!]));
  s.transaction(()=>{
+  let inserted=0,observed=0,missing=0;
   // Compare only with a quote observed at/after the horizon, with bounded lateness.
   for(const row of s.db.prepare("SELECT * FROM research_quotes WHERE status='pending' AND due<=?").all(now)){
    const p=JSON.parse(String(row.payload)),o=observations.get(String(row.market));
@@ -24,10 +25,10 @@ export function recordCounterfactuals(s:Store,candidates:Candidate[],now=Date.no
     // Per entry-notional percentage, 1x; fees and fixed adverse slippage estimate only.
     Object.assign(p,{exit,exitTime:o.time,lateByMs:o.time-Number(row.due),grossPercent:gross,
      afterEstimatedCostsPercent:gross-(p.entryFee+o.market.fee*exit/p.entry)*100-0.1});
-    s.db.prepare("UPDATE research_quotes SET status='observed',payload=? WHERE id=?").run(JSON.stringify(p),row.id);
+    s.db.prepare("UPDATE research_quotes SET status='observed',payload=? WHERE id=?").run(JSON.stringify(p),row.id);observed++;
    }else if(now>Number(row.due)+tolerance){
     p.missingReason='No valid sampled quote within five minutes after the horizon; outcome unknown';
-    s.db.prepare("UPDATE research_quotes SET status='missing',payload=? WHERE id=?").run(JSON.stringify(p),row.id);
+    s.db.prepare("UPDATE research_quotes SET status='missing',payload=? WHERE id=?").run(JSON.stringify(p),row.id);missing++;
    }
   }
   for(const c of candidates){const o=c.observation;if(!o||!valid(o,now))continue;
@@ -37,11 +38,12 @@ export function recordCounterfactuals(s:Store,candidates:Candidate[],now=Date.no
     const id=[version,o.market.id,o.candle,side,horizon].join('|');
     const p={version,symbol:o.market.symbol,venue:o.market.venue,worker:c.worker,side,regime,
      score:c.score,signalSide:c.side,reasons:c.reasons,signalEligible:c.eligible,
-     paperEntryRecorded:c.reasons.includes('paper_entry_filled'),candle:o.candle,
+     paperEntryRecorded:null,candle:o.candle,
      entry:side==='long'?o.asks[0][0]:o.bids[0][0],entryFee:o.market.fee,horizonMs:horizon};
-    s.db.prepare("INSERT OR IGNORE INTO research_quotes VALUES (?,?,?,?,'pending',?)").run(id,o.market.id,o.time,o.time+horizon,JSON.stringify(p));
+    inserted+=Number(s.db.prepare("INSERT OR IGNORE INTO research_quotes VALUES (?,?,?,?,'pending',?)").run(id,o.market.id,o.time,o.time+horizon,JSON.stringify(p)).changes);
    }
   }
+  const prior=s.get<any>('researchHealth');s.put('researchHealth',{time:now,version,candidates:candidates.length,fresh:observations.size,inserted,observed,missing,lastInsertedAt:inserted?now:prior?.lastInsertedAt??null});
  });
 }
 export function researchView(s:Store,now=Date.now()){
@@ -53,5 +55,7 @@ export function researchView(s:Store,now=Date.now()){
  avg(json_extract(payload,'$.afterEstimatedCostsPercent')) AS meanEstimatedPercent
  FROM research_quotes WHERE opened>=? GROUP BY period,venue,side,regime,horizonMs,status`).all(now-86400000,now-172800000);
  const rows=s.db.prepare('SELECT opened,due,status,payload FROM research_quotes ORDER BY opened DESC,id LIMIT 90').all().map(r=>({opened:r.opened,due:r.due,status:r.status,...JSON.parse(String(r.payload))}));
- return {version,counts,groups,rows,note:'Forward quote comparisons only, not executed trades or portfolio profit. Futures compares both directions at 1x; spot only long. Top-of-book quotes do not prove executable size. Estimated fees and 0.10% round-trip slippage included; funding, borrowing, liquidation and intrahorizon SL/TP/break-even paths NOT modeled. Overlapping samples are not independent. Missing observations are unknown. No automatic strategy changes or live approval.'};
+ const health=s.get<any>('researchHealth')??null;
+ const recorderStatus=!health?'No recorder heartbeat. Start the updated scanner; a running older scanner must be restarted.':now-health.time>300000?'Recorder heartbeat is over five minutes old. Scanner may be stopped, outdated or unable to complete scans.':health.fresh===0?'Recorder active, but the last batch had no fresh valid quotes.':'Recorder active. Pending results need a follow-up quote at their target time.';
+ return {version,health,recorderStatus,counts,groups,rows,note:'Forward quote comparisons only, not executed trades or portfolio profit. Futures compares both directions at 1x; spot only long. Top-of-book quotes do not prove executable size. Estimated fees and 0.10% round-trip slippage included; funding, borrowing, liquidation and intrahorizon SL/TP/break-even paths NOT modeled. Overlapping samples are not independent. Missing observations are unknown. No automatic strategy changes or live approval.'};
 }
