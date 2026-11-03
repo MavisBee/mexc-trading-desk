@@ -1,6 +1,7 @@
 import {Store} from './storage';
 import {evaluate} from './fleet/strategy';
 import {PublicData} from './fleet/data';
+import {reconstructGap,type GapBar} from './gap-replay';
 import type {Candidate,Market,Observation,Side,Worker} from './fleet/types';
 
 const VERSION='selected-trend-v1', GAP=120000, DAY=86400000;
@@ -13,7 +14,8 @@ interface Ticket {
  evidence:Record<string,unknown>;reason:string;entry?:number;entered?:number;closed?:number;
  qty:number;stop?:number;targets:number[];hit:boolean[];peak?:number;mark?:number;
  realized:number;openPnl?:number;fundingBoundary?:number;events:Event[];
- gapReview?:{checked:number;complete:boolean;bars:number;from:number;to:number;low:number;high:number;possibleTouches:string[]};
+ gapReview?:{version?:number;checked:number;complete:boolean;bars:number;from:number;to:number;low:number;high:number;possibleTouches:string[];reconstruction?:ReturnType<typeof reconstructGap>};
+ recovery?:{to:number;cursor:number;bars:GapBar[]};
  gapAttempt?:number;
 }
 function setup(s:Store){s.db.exec(`CREATE TABLE IF NOT EXISTS selected_tickets(id TEXT PRIMARY KEY,day TEXT NOT NULL,status TEXT NOT NULL,selected INTEGER NOT NULL,payload TEXT NOT NULL);
@@ -48,11 +50,14 @@ function interrupt(p:Ticket,time:number,reason:string){p.status='interrupted';p.
 /** Review missed evidence separately from execution. Never resurrect or settle an interrupted ticket. */
 export async function reviewSelectedGaps(s:Store,client:PublicData,now=Date.now()){
  setup(s);
- const p=all(s).find(p=>p.status==='interrupted'&&p.events.some(e=>e.kind==='unknown'&&e.reason.includes('two minutes'))&&!p.gapReview&&now-(p.gapAttempt??0)>=120000);
+ const p=all(s).find(p=>p.status==='interrupted'&&p.events.some(e=>e.kind==='unknown'&&e.reason.includes('two minutes'))&&(p.gapReview?.version!==2||['open','waiting'].includes(p.gapReview.reconstruction?.status??''))&&now-(p.gapAttempt??0)>=120000);
  if(!p)return;
  p.gapAttempt=now;save(s,p);
- const from=Math.floor(p.lastSeen/60000)*60000,to=Math.floor((p.closed??now)/60000)*60000;
- // Bounded review of the first 499 closed minutes; larger outages remain explicitly partial.
+ const beginning=Math.floor(p.lastSeen/60000)*60000;
+ const recovery=p.recovery??{to:Math.floor(now/60000)*60000,cursor:beginning,bars:[]};
+ if(recovery.cursor>=recovery.to)recovery.to=Math.floor(now/60000)*60000;
+ const from=recovery.cursor,to=recovery.to;
+ // One page per cycle; durable cursor permits multi-day recovery without blocking protection.
  const end=Math.min(to,from+499*60000);
  try{
   let bars:{time:number;open:number;high:number;low:number;close:number}[];
@@ -67,14 +72,20 @@ export async function reviewSelectedGaps(s:Store,client:PublicData,now=Date.now(
   }
   bars=bars.filter(b=>b.time>=from&&b.time<end&&b.time+60000<=now).sort((a,b)=>a.time-b.time);
   if(!bars.length||bars.some((b,i)=>!Object.values(b).every(Number.isFinite)||b.time%60000!==0||Math.min(b.low,b.open,b.close)<=0||b.high<Math.max(b.open,b.close)||b.low>Math.min(b.open,b.close)||i>0&&b.time<=bars[i-1].time))throw Error('Invalid candles');
-  const low=Math.min(...bars.map(b=>b.low)),high=Math.max(...bars.map(b=>b.high));
+  recovery.bars.push(...bars);recovery.cursor=end;
+  const current=all(s).find(x=>x.id===p.id);if(!current)return;
+  current.recovery=recovery;
+  if(end<to){save(s,current);return;}
+  bars=recovery.bars;
+  const low=bars.reduce((n,b)=>Math.min(n,b.low),Infinity),high=bars.reduce((n,b)=>Math.max(n,b.high),-Infinity);
   const levels:[string,number|undefined][]=[['Entry trigger',p.trigger],['Stop',p.stop],...p.targets.map((v,i)=>['TP'+(i+1),v] as [string,number])];
   const possibleTouches=levels.filter(([,v])=>v!==undefined&&bars.some(b=>b.low<=v&&b.high>=v)).map(([name])=>name);
-  const complete=end===to&&bars[0].time===from&&bars.at(-1)!.time+60000===to&&bars.every((b,i)=>i===0||b.time-bars[i-1].time===60000);
+  const complete=bars[0].time===beginning&&bars.at(-1)!.time+60000===to&&bars.every((b,i)=>i===0||b.time-bars[i-1].time===60000);
   // Re-read to avoid overwriting concurrent monitor updates during the request.
-  const current=all(s).find(x=>x.id===p.id);if(!current)return;
-  current.gapReview={checked:now,complete,bars:bars.length,from:bars[0].time,to:bars.at(-1)!.time+60000,low,high,possibleTouches};
-  current.events.push({time:now,kind:'gap_review',reason:(complete?'Closed-minute coverage recovered':'Partial closed-minute coverage only')+'. Possible level touches: '+(possibleTouches.join(', ')||'none in returned ranges')+'. Boundary minutes may include time before the gap. Intraminute order and fills are unknown; no P&L reconstructed.'});
+  current.gapReview={version:2,checked:now,complete,bars:bars.length,from:bars[0].time,to:bars.at(-1)!.time+60000,low,high,possibleTouches,reconstruction:complete?reconstructGap(p,bars):undefined};
+  const outcome=current.gapReview.reconstruction?.status;
+  if(!['open','waiting'].includes(outcome??''))delete current.recovery;
+  if(p.gapReview?.reconstruction?.status!==outcome||!p.gapReview)current.events.push({time:now,kind:'gap_review',reason:(complete?'Closed-minute coverage recovered':'Partial closed-minute coverage only')+'. Possible level touches: '+(possibleTouches.join(', ')||'none in returned ranges')+'. Boundary minutes may include time before the gap. Intraminute order and fills are unknown; any candle estimate is recorded separately.'});
   save(s,current);
  }catch{ /* Saved attempt is retried after two minutes. Missing evidence never becomes a result. */ }
 }
@@ -153,8 +164,9 @@ export function recordResearchRuntime(s:Store,now=Date.now()){
 }
 export function selectedView(s:Store,now=Date.now()){
  setup(s);const tickets=all(s),days=new Map<string,any>();
- const day=(key:string)=>{if(!days.has(key))days.set(key,{day:key,selected:0,entries:0,stops:0,tp1:0,tp2:0,tp3:0,closed:0,unknown:0,expired:0,recordedPnl:0,completedPnl:0,runningMinutes:0,events:[]});return days.get(key);};
+ const day=(key:string)=>{if(!days.has(key))days.set(key,{day:key,selected:0,entries:0,stops:0,tp1:0,tp2:0,tp3:0,closed:0,unknown:0,expired:0,recordedPnl:0,completedPnl:0,estimatedPnl:0,estimatedClosed:0,runningMinutes:0,events:[]});return days.get(key);};
  for(const p of tickets){for(const e of p.events){const d=day(researchDay(e.time));if(e.kind==='selected')d.selected++;if(e.kind==='entry')d.entries++;if(e.kind==='sl')d.stops++;if(['tp1','tp2','tp3'].includes(e.kind))d[e.kind]++;if(e.kind==='unknown')d.unknown++;if(e.kind==='expired')d.expired++;d.recordedPnl+=e.pnl??0;d.events.push({...e,symbol:p.market.symbol,side:p.side});}
+  const estimate=p.gapReview?.reconstruction;if(estimate?.status==='closed'&&estimate.pnl!==undefined){const exit=estimate.events.at(-1);if(exit){const d=day(researchDay(exit.time));d.estimatedClosed++;d.estimatedPnl+=estimate.pnl;}}
   if(p.status==='closed'&&p.closed){const d=day(researchDay(p.closed));d.closed++;d.completedPnl+=p.realized;}
  }
  for(const r of s.db.prepare('SELECT * FROM research_runtime').all())day(String(r.day)).runningMinutes=Number(r.milliseconds)/60000;

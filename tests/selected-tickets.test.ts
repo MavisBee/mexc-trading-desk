@@ -9,9 +9,17 @@ import type {Candidate,Observation} from '../src/fleet/types';
 import {reviewSelectedGaps} from '../src/selected-tickets';
 import {PublicData} from '../src/fleet/data';
 const t=Date.UTC(2026,10,2,10),second=1000;
+test('multi-page outage review resumes its saved cursor after database reopen',async()=>{
+ const dir=mkdtempSync(join(tmpdir(),'gap-pages-')),path=join(dir,'bot.sqlite');let s=new Store(path);
+ try{enter(s);advanceSelectedTickets(s,[],t+600*60000);
+ const requests:number[]=[];const client=new PublicData(async(input)=>{const url=new URL(String(input)),start=Number(url.searchParams.get('startTime')),end=Number(url.searchParams.get('endTime'));requests.push(start);const rows=[];for(let time=start;time<=end;time+=60000)rows.push([time,100.2,100.3,100.1,100.2]);return new Response(JSON.stringify(rows));});
+ await reviewSelectedGaps(s,client,t+600*60000);assert.equal(selected(s).recovery?.cursor,t+499*60000);assert.equal(selected(s).gapReview,undefined);
+ s.close();s=new Store(path);await reviewSelectedGaps(s,client,t+602*60000);assert.equal(selected(s).gapReview?.bars,600);assert.equal(selected(s).gapReview?.complete,true);assert.deepEqual(requests,[t,t+499*60000]);assert.equal(selected(s).status,'interrupted');
+ }finally{s.close();rmSync(dir,{recursive:true,force:true});}
+});
 test('outage candles document possible touches without inventing fills; failures retry',async()=>{
  const s=new Store(':memory:');try{enter(s);const before=selected(s).realized;advanceSelectedTickets(s,[],t+180000);
- let fail=true,calls=0;const client=new PublicData(async()=>{calls++;if(fail)throw Error('offline');return new Response(JSON.stringify([0,1,2].map(i=>[t+i*60000,100,120,90,101])));});
+ let fail=true,calls=0;const client=new PublicData(async()=>{calls++;if(fail)throw Error('offline');return new Response(JSON.stringify([0,1,2,3,4].map(i=>[t+i*60000,100,120,90,101])));});
  await reviewSelectedGaps(s,client,t+180000);assert.equal(selected(s).gapReview,undefined);
  await reviewSelectedGaps(s,client,t+181000);assert.equal(calls,1);
  fail=false;await reviewSelectedGaps(s,client,t+300000);
