@@ -1,0 +1,22 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {Store} from '../src/storage';
+import {newPortfolio} from '../src/fleet/portfolio';
+import {reviewTrade,validateReview,aiReviewView,recordReviewOutcome,approvalApplies,type Review} from '../src/ai/trade-review';
+import type {Candidate} from '../src/fleet/types';
+const candidate=():Candidate=>{const now=Date.now();return {id:'spot:BTCUSDT',symbol:'BTCUSDT',worker:'spot-scout',time:now,side:'long',score:80,eligible:true,reasons:[],evidence:{fastAverage:101,slowAverage:100,momentum:.02,spread:.001,volume24:2000000,candle:now-900000},observation:{market:{id:'spot:BTCUSDT',symbol:'BTCUSDT',base:'BTC',venue:'spot',step:.001,minQty:.001,maxQty:100,minNotional:1,fee:.001,contractSize:1},time:now,price:100,bids:[[99.9,10]],asks:[[100.1,10]],closes:Array(30).fill(100),candle:now-900000,volume24:2000000}};};
+test('AI approval expires and cannot authorize changed direction or failed fresh rules',()=>{const c=candidate(),r:Review={id:'a',candidate:c.id,side:c.side,time:c.time,expires:c.time+45000,status:'valid',decision:'take',reason:'trend_supports_entry',evidence:['momentum'],input:{}};assert.equal(approvalApplies(r,c,c.time),true);assert.equal(approvalApplies(r,c,c.time+45001),false);assert.equal(approvalApplies(r,{...c,side:'short'},c.time),false);assert.equal(approvalApplies(r,{...c,eligible:false},c.time),false);assert.equal(approvalApplies({...r,decision:'wait'},c,c.time),false);});
+test('strict AI schema rejects invented prices, evidence names, request IDs and decisions',()=>{
+ const valid={requestId:'a',decision:'take',reason:'trend_supports_entry',evidence:['momentum']};assert.equal(validateReview(valid,'a').decision,'take');
+ for(const value of [{...valid,price:1},{...valid,requestId:'b'},{...valid,decision:'buy'},{...valid,evidence:['whales']},{...valid,reason:'guaranteed_profit'},{...valid,evidence:[]}])assert.throws(()=>validateReview(value,'a'));
+});
+test('valid take/wait/reject decisions are saved without executing anything or exposing credentials',async()=>{
+ const old=process.env.DEEPSEEK_API_KEY;process.env.DEEPSEEK_API_KEY='test-credential-never-send-in-body';
+ try{for(const decision of ['take','wait','reject']){const s=new Store(':memory:');try{const p=newPortfolio(5),before=JSON.stringify(p);const request:typeof fetch=async(_,init)=>{const body=JSON.parse(String(init?.body)),input=JSON.parse(body.messages[1].content);assert.equal(body.tools,undefined);assert.ok(!JSON.stringify(body).includes(process.env.DEEPSEEK_API_KEY!));return new Response(JSON.stringify({model:'test',choices:[{message:{content:JSON.stringify({requestId:input.requestId,decision,reason:'capital_preservation',evidence:['spread']})}}]}));};const r=await reviewTrade(s,candidate(),p,{equity:5,budget:2},request);assert.equal(r.decision,decision);assert.equal(r.status,'valid');assert.equal(JSON.stringify(p),before);recordReviewOutcome(s,r.id,'test_only');assert.equal(aiReviewView(s).reviews.length,1);}finally{s.close();}}}finally{if(old===undefined)delete process.env.DEEPSEEK_API_KEY;else process.env.DEEPSEEK_API_KEY=old;}
+});
+test('network errors, HTTP failures and invalid JSON fail closed; missing/stale inputs never call API',async()=>{
+ const old=process.env.DEEPSEEK_API_KEY;process.env.DEEPSEEK_API_KEY='test';try{
+ for(const request of [async()=>{throw Error('timeout');},async()=>new Response('{}',{status:429}),async()=>new Response(JSON.stringify({choices:[{message:{content:'not JSON'}}]}))]){const s=new Store(':memory:');try{const r=await reviewTrade(s,candidate(),newPortfolio(5),{equity:5,budget:2},request as typeof fetch);assert.equal(r.status,'blocked');assert.equal(r.decision,'wait');}finally{s.close();}}
+ const s=new Store(':memory:');try{let calls=0;const req:typeof fetch=async()=>{calls++;throw Error('must not call');};const c=candidate();c.time-=61000;assert.equal((await reviewTrade(s,c,newPortfolio(5),{equity:5,budget:2},req)).status,'blocked');s.put('aiTradeBudget',{day:new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Lagos',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),count:20,last:0});assert.equal((await reviewTrade(s,candidate(),newPortfolio(5),{equity:5,budget:2},req)).status,'blocked');assert.equal(calls,0);}finally{s.close();}
+ }finally{if(old===undefined)delete process.env.DEEPSEEK_API_KEY;else process.env.DEEPSEEK_API_KEY=old;}
+});

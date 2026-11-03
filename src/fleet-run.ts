@@ -1,3 +1,4 @@
+import {reviewTrade,recordReviewOutcome,approvalApplies} from './ai/trade-review';
 import {riskDay} from './risk/daily';
 import {allocationPlan} from './fleet/allocation';
 import './env';
@@ -79,19 +80,27 @@ export async function runFleet(once=process.argv.includes('--once')){
     const plan=adaptive&&fullyMarked?allocationPlan(portfolio,approved,equity(portfolio,marks,Date.now())):undefined;
     if(plan)store.put('allocationPlan',{...plan,time:Date.now()});
     for(const c of approved){
+     let aiReviewId:string|undefined;
      if(adaptive&&(!plan||!plan.ids.includes(c.id)||plan.allocationPercent<=0))continue;
      try{
       if(Date.now()-c.time>60000)throw Error('Candidate expired; wait for a new scan');
       if(!fullyMarked)throw Error('Shared portfolio valuation incomplete');
+      // Preflight on an isolated copy avoids spending AI credit on an impossible order.
+      const initial=openProposal(structuredClone(portfolio),c,marks,plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),plan?plan.perTrade/(1+c.observation!.market.fee):process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,Date.now(),Number(process.env.PAPER_TAKE_PROFIT_PERCENT??24),adaptive?20:0);
+      const review=await monitorDuring(reviewTrade(store,c,portfolio,{equity:equity(portfolio,marks,Date.now()),budget:initial.budget}),monitor);aiReviewId=review.id;
+      if(review.status!=='valid'||review.decision!=='take'){recordReviewOutcome(store,review.id,'AI '+review.decision+': '+review.reason);throw Error('Candidate AI review: '+review.decision+' · '+review.reason);}
+      if(Date.now()>review.expires)throw Error('Candidate AI approval expired');
       // Refresh and rescore immediately before a simulated order, never execute stale scan quotes.
       const o=await observe(client,c.observation!.market,cat.volumes[c.observation!.market.id]??0);const proposal=evaluate(c.worker,o);marks.set(o.market.id,o);
       if(proposal.side!==c.side||o.candle!==c.observation!.candle)throw Error('Candidate direction or candle changed; wait for a new scan');
+      if(!approvalApplies(review,proposal))throw Error('Candidate AI approval expired or fresh evidence no longer qualifies');
       const result=openProposal(portfolio,proposal,marks,plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),plan?plan.perTrade/(1+o.market.fee):process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,Date.now(),Number(process.env.PAPER_TAKE_PROFIT_PERCENT??24),adaptive?20:0);
-      events.push({kind:'fleet_open',payload:{worker:c.worker,symbol:o.market.symbol,venue:o.market.venue,side:proposal.side,score:proposal.score,...result.fill,reason:result.reason}});
+      recordReviewOutcome(store,review.id,'paper_filled',result.position.id);
+      events.push({kind:'fleet_open',payload:{aiReviewId:review.id,worker:c.worker,symbol:o.market.symbol,venue:o.market.venue,side:proposal.side,score:proposal.score,...result.fill,reason:result.reason}});
       if(result.transfer)events.push({kind:'fleet_paper_transfer',payload:{amount:result.transfer,to:o.market.venue,reason:'Simulated own-wallet funding; no real transfer'}});
       c.score=proposal.score;c.time=proposal.time;c.observation=o;c.reasons=['paper_entry_filled'];
       persist(()=>{store.put('fleetPortfolio',portfolio);for(const e of events)store.event(e.kind,e.payload);});events.length=0;
-     }catch(e){if(persistenceFailed)throw e;c.eligible=false;c.reasons.push(e instanceof Error&&/^(Shared|Candidate|Three|Same|Already|Spot|Missing|Exchange|Insufficient|Invalid allocation)/.test(e.message)?e.message:'fresh_execution_evidence_unavailable');}
+     }catch(e){if(persistenceFailed)throw e;if(aiReviewId)recordReviewOutcome(store,aiReviewId,'No fill: '+(e instanceof Error?e.message:'validation failed'));c.eligible=false;c.reasons.push(e instanceof Error&&/^(Shared|Candidate|Three|Same|Already|Spot|Missing|Exchange|Insufficient|Invalid allocation)/.test(e.message)?e.message:'fresh_execution_evidence_unavailable');}
     }
     for(const c of candidates){stats[c.worker].evaluated++;if(c.eligible)stats[c.worker].proposals++;else stats[c.worker].blocked++;const key=JSON.stringify([c.eligible,c.reasons,c.side]);if(previousKeys[c.id]!==key){events.push({kind:'fleet_decision',payload:{worker:c.worker,symbol:c.symbol,score:c.score,side:c.side,eligible:c.eligible,reasons:c.reasons,evidence:c.evidence??{},reason:c.reasons.join(' · ')}});previousKeys[c.id]=key;}}
     // Bound dedup state to the active sample; all underlying decisions remain journaled.
