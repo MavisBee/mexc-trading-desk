@@ -9,6 +9,9 @@ import type {Candidate,Observation} from '../src/fleet/types';
 import {reviewSelectedGaps} from '../src/selected-tickets';
 import {PublicData} from '../src/fleet/data';
 const t=Date.UTC(2026,10,2,10),second=1000;
+test('TP2 raises protection at least to TP1 for long and short research',()=>{
+ for(const short of [false,true]){const s=new Store(':memory:');try{enter(s,short);advanceSelectedTickets(s,[observation(t+2000,short?87:113,'AAA',short,short?'futures':'spot')],t+2000);const p=selected(s);assert.equal(p.hit[1],true);assert.ok(short?p.stop!<=p.targets[0]:p.stop!>=p.targets[0]);}finally{s.close();}}
+});
 test('multi-page outage review resumes its saved cursor after database reopen',async()=>{
  const dir=mkdtempSync(join(tmpdir(),'gap-pages-')),path=join(dir,'bot.sqlite');let s=new Store(path);
  try{enter(s);advanceSelectedTickets(s,[],t+600*60000);

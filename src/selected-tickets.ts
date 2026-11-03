@@ -125,7 +125,7 @@ export function advanceSelectedTickets(s:Store,observations:Observation[],now=Da
    }else{
     const old=p.stop!;p.peak=dir===1?Math.max(p.peak!,quote):Math.min(p.peak!,quote);
     if(p.hit[0]){const be=p.entry!*(1+dir*(2*o.market.fee+.001));p.stop=dir===1?Math.max(p.stop!,be):Math.min(p.stop!,be);}
-    if(p.hit[1])p.stop=dir===1?Math.max(p.stop!,p.peak*(1-.06)):Math.min(p.stop!,p.peak*(1+.06));
+    if(p.hit[1])p.stop=dir===1?Math.max(p.stop!,p.targets[0],p.peak*(1-.06)):Math.min(p.stop!,p.targets[0],p.peak*(1+.06));
     if(old!==p.stop)event(p,o.time,'stop','Protective stop tightened for subsequent observations',{price:p.stop});
    }
    save(s,p);

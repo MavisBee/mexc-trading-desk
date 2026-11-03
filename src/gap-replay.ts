@@ -43,7 +43,7 @@ export function reconstructGap(p:GapPlan,bars:GapBar[]){
   for(let i=0;i<3;i++)if(tp[i]){hit[i]=true;events.push({time:b.time,kind:'estimated TP'+(i+1),price:targets[i],note:'Milestone, not partial sale'});}
   peak=d===1?Math.max(peak??entry,b.high):Math.min(peak??entry,b.low);
   let next=stop;if(hit[0]){const be=entry*(1+d*(2*p.market.fee+.001));next=d===1?Math.max(next,be):Math.min(next,be);}
-  if(hit[1])next=d===1?Math.max(next,peak*.94):Math.min(next,peak*1.06);
+  if(hit[1])next=d===1?Math.max(next,targets[0],peak*.94):Math.min(next,targets[0],peak*1.06);
   if(next!==stop&&(d===1?b.low<=next:b.high>=next))return result('ambiguous','New break-even/trailing stop may have been hit within its activation minute');
   stop=next;
  }

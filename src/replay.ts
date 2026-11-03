@@ -45,7 +45,7 @@ export function simulate(bars:Bar[],market:Market,cfg:ReplayConfig,from=21,to=ba
     const favorable=p.side===1?b.high:b.low;p.peak=p.side===1?Math.max(p.peak,favorable):Math.min(p.peak,favorable);
     const move=(p.peak/p.entry-1)*p.side,cost=p.entry*(2*market.fee+.001);
     if(move>=.06)p.stop=p.side===1?Math.max(p.stop,p.entry+cost):Math.min(p.stop,p.entry-cost);
-    if(move>=.12)p.stop=p.side===1?Math.max(p.stop,p.peak*.94):Math.min(p.stop,p.peak*1.06);
+    if(move>=.12)p.stop=p.side===1?Math.max(p.stop,p.entry*1.06,p.peak*.94):Math.min(p.stop,p.entry*.94,p.peak*1.06);
    }
   }
   let value=marked(b.close);if(value<=baseline*.9){close(b.close,b.time,'daily_loss_close');locked=true;value=cash;}

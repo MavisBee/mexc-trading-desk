@@ -12,6 +12,7 @@ import {profitCalendar} from './calendar';
 import {ticketView} from './scenario-tickets';
 import {selectedView} from './selected-tickets';
 import {runReplay} from './replay';
+import {automaticReplay} from './auto-replay';
 import {researchView} from './counterfactual';
 import {askDesk} from './ai/desk-chat';
 import {connectionView} from './connectivity';
@@ -37,6 +38,8 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
   const sessions=new Map<string,{csrf:string;expires:number;writes:number[]}>();let attempts:number[]=[];
   let child:ChildProcess|undefined,busy=false,task='',lastResult='',closing=false;
   let replayBusy=false,replayLast=0;
+  let replayTimer:ReturnType<typeof setInterval>|undefined;
+  const autoReplay=async()=>{if(closing||replayBusy||options.launch)return;replayBusy=true;try{await automaticReplay(store,loadSettings(dir));}catch{lastResult="Automatic replay failed; inspect research status";}finally{replayBusy=false;if(closing)store.close();}};
   let retry:ReturnType<typeof setTimeout>|undefined;
   let desired=store.get<boolean>('fleetDesiredRunning')??process.env.DESK_AUTOSTART==='true';
   const lastLaunch=new Map<string,number>();
@@ -82,7 +85,7 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
         if(req.url==='/api/state'&&req.method==='GET'){
           const desk={...deskView(store),calendar:profitCalendar(store),connections:connectionView(store)};const events=desk.events;
           const fleet=store.get('fleetView')??null;const fleetStatus=store.get('fleetStatus')??null;
-          json(200,{selectedResearch:selectedView(store),tickets:ticketView(store),replayBusy,replay:store.get('latestReplay')??null,protectiveMonitor:store.get('protectiveMonitor')??null,research:researchView(store),chat:store.get('deskChat')??[],token:session.csrf,busy,task,lastResult,desk,fleet,fleetStatus,readiness:liveReadiness(store.get('latestDiagnostic')),funding:{status:'blocked',message:'No real transfer recommended. Fleet wallet moves are simulated only; real available funds are not reconciled.'},settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
+          json(200,{automaticReplay:store.get('automaticReplay')??null,deepseekStatus:store.get('deepseekStatus')??null,selectedResearch:selectedView(store),tickets:ticketView(store),replayBusy,replay:store.get('latestReplay')??null,protectiveMonitor:store.get('protectiveMonitor')??null,research:researchView(store),chat:store.get('deskChat')??[],token:session.csrf,busy,task,lastResult,desk,fleet,fleetStatus,readiness:liveReadiness(store.get('latestDiagnostic')),funding:{status:'blocked',message:'No real transfer recommended. Fleet wallet moves are simulated only; real available funds are not reconciled.'},settings:loadSettings(dir),diagnostic:store.get('latestDiagnostic')??null,evidence:store.get('latestEvidence')??null,paper:store.get('paper')??null,daily:store.get('paperDaily')??null,demo:store.get('lastDemoReport')??null,events});return;
         }
         if(req.method!=='POST'){json(405,{error:'Method not allowed'});return;}
         if(req.headers.origin!==origin||typeof req.headers['x-dashboard-token']!=='string'||!equal(req.headers['x-dashboard-token'],session.csrf)){json(403,{error:'Invalid session request'});return;}
@@ -104,8 +107,8 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
     }catch(e){if(!res.headersSent)json(400,{error:e instanceof Error&&/^(Replay|Chat unavailable|Invalid|Unknown|Stop|Set DEEPSEEK|Set both|Paper position|Poll interval|Allocation|Wait|A task|JSON content|Request too|Task could)/.test(e.message)?e.message:'Request could not be completed'});else res.end();}
   });
   server.requestTimeout=10000;server.headersTimeout=10000;
-  server.once('listening',()=>{if(desired){try{launch('start');}catch{lastResult='Automatic startup failed; inspect local service';}}});
-  server.on('close',()=>{closing=true;if(retry)clearTimeout(retry);child?.kill();sessions.clear();store.close();});
+  server.once('listening',()=>{void autoReplay();replayTimer=setInterval(()=>{void autoReplay();},60000);if(desired){try{launch('start');}catch{lastResult='Automatic startup failed; inspect local service';}}});
+  server.on('close',()=>{closing=true;if(replayTimer)clearInterval(replayTimer);if(retry)clearTimeout(retry);child?.kill();sessions.clear();if(!replayBusy)store.close();});
   return {server,port,bootstrap,dir,publicOrigin};
 }
 export function startDashboard(){const app=createDashboard();

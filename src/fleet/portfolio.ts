@@ -62,8 +62,8 @@ export function exitSignal(p:Position,o:Observation,dailyLocked:boolean){
  const costs=p.entryFee/p.qty+Math.max(0,p.funding)/p.qty+p.entry*(p.market.fee+.001);
  if(p.side==='long'&&o.bids[0][0]>=p.entry*1.06)p.stop=Math.max(p.stop,p.entry+costs);
  if(p.side==='short'&&o.asks[0][0]<=p.entry*.94)p.stop=Math.min(p.stop,p.entry-costs);
- if(p.side==='long'){p.peak=Math.max(p.peak,o.price);if(p.peak>=p.entry*1.12)p.stop=Math.max(p.stop,p.peak*.94);if(o.bids[0][0]<=p.stop)return 'stop_or_trailing_stop';}
- else{p.peak=Math.min(p.peak,o.price);if(p.peak<=p.entry*.88)p.stop=Math.min(p.stop,p.peak*1.06);if(o.asks[0][0]>=p.stop)return 'stop_or_trailing_stop';}
+ if(p.side==='long'){p.peak=Math.max(p.peak,o.price);if(p.peak>=p.entry*1.12)p.stop=Math.max(p.stop,p.entry*1.06,p.peak*.94);if(o.bids[0][0]<=p.stop)return 'stop_or_trailing_stop';}
+ else{p.peak=Math.min(p.peak,o.price);if(p.peak<=p.entry*.88)p.stop=Math.min(p.stop,p.entry*.94,p.peak*1.06);if(o.asks[0][0]>=p.stop)return 'stop_or_trailing_stop';}
  if(p.takeProfit!==undefined&&(p.side==='long'?o.bids[0][0]>=p.takeProfit:o.asks[0][0]<=p.takeProfit))return 'take_profit';
  const avg=(n:number)=>o.closes.slice(-n).reduce((a,b)=>a+b,0)/n;
  if(p.side==='long'?avg(9)<avg(21):avg(9)>avg(21))return 'trend_reversed';return undefined;
