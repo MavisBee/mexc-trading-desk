@@ -2,9 +2,9 @@ import {randomUUID} from 'node:crypto';
 import {assessAccountRisk,type AccountRiskState} from '../risk/account-wide';
 import {riskDay} from '../risk/daily';
 import type {Candidate,Market,Observation,Position,Side} from './types';
-export interface FleetPortfolio {seed:number;started:number;wallets:{spot:number;futures:number};positions:Position[];risk?:AccountRiskState;entered:string[];fees:number;funding:number;closed:number;wins:number;realized:number;uncertain:boolean;}
+export interface FleetPortfolio {entryDays?:Record<string,number>;seed:number;started:number;wallets:{spot:number;futures:number};positions:Position[];risk?:AccountRiskState;entered:string[];fees:number;funding:number;closed:number;wins:number;realized:number;uncertain:boolean;}
 export const newPortfolio=(seed:number,now=Date.now()):FleetPortfolio=>{
- if(!Number.isFinite(seed)||seed<=0)throw Error('Invalid seed');return {seed,started:now,wallets:{spot:seed,futures:0},positions:[],entered:[],fees:0,funding:0,closed:0,wins:0,realized:0,uncertain:false};
+ if(!Number.isFinite(seed)||seed<=0)throw Error('Invalid seed');return {entryDays:{},seed,started:now,wallets:{spot:seed,futures:0},positions:[],entered:[],fees:0,funding:0,closed:0,wins:0,realized:0,uncertain:false};
 };
 export function validatePortfolio(s:FleetPortfolio){if(!s||![s.seed,s.started,s.wallets?.spot,s.wallets?.futures,s.fees,s.funding,s.realized].every(Number.isFinite)||s.seed<=0||!Array.isArray(s.positions)||!Array.isArray(s.entered)||s.positions.length>3||s.positions.some(p=>![p.qty,p.entry,p.margin,p.stop,p.peak,p.opened,p.entryFee,p.funding].every(Number.isFinite)||p.qty<=0||p.entry<=0||!['long','short'].includes(p.side)))throw Error('Saved fleet portfolio invalid');}
 export function fresh(o:Observation|undefined,now:number):o is Observation{return !!o&&Number.isFinite(o.time)&&now-o.time>=0&&now-o.time<=60000&&Number.isFinite(o.price)&&o.price>0;}
@@ -26,6 +26,10 @@ export function openProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Obser
  const o=c.observation;if(!c.eligible||!fresh(o,now)||c.id!==o.market.id)throw Error('Candidate evidence not approved');
  if(!Number.isFinite(allocation)||allocation<=0||allocation>100||cap!==undefined&&(!Number.isFinite(cap)||cap<=0))throw Error('Invalid allocation');
  if(!Number.isFinite(takeProfitPercent)||takeProfitPercent<0||takeProfitPercent>90)throw Error('Invalid allocation: take profit must be 0–90 percent');
+ const day=riskDay(new Date(now));
+ if(!s.entryDays){if(s.entered.length)throw Error('Shared daily entry history unavailable');s.entryDays={};}
+ if(Object.values(s.entryDays).some(n=>!Number.isInteger(n)||n<0))throw Error('Shared daily entry history invalid');
+ if((s.entryDays[day]??0)>=3)throw Error('Shared maximum of three entries per day reached');
  const risk=riskCheck(s,marks,now);if(!risk.allowEntry)throw Error('Shared daily risk gate blocked');
  if(s.positions.some(p=>p.exitReason))throw Error('Shared exit pending; no new entries');
  if(s.positions.length>=3)throw Error('Three shared positions already open');
@@ -46,7 +50,7 @@ export function openProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Obser
  if(transfer){s.wallets[other]-=transfer;s.wallets[venue]+=transfer;}s.wallets[venue]-=total;s.fees+=fill.fee;
  const position:Position={id:randomUUID(),worker:c.worker,market:o.market,side:c.side,qty:fill.qty,entry:fill.price,margin:fill.notional,stop:fill.price*(c.side==='long'?.94:1.06),peak:fill.price,opened:now,entryFee:fill.fee,funding:0,fundingNext:o.funding?.next,fundingRate:o.funding?.rate,fundingCycle:o.funding?.cycle};
  if(takeProfitPercent>0)position.takeProfit=fill.price*(1+(c.side==='long'?1:-1)*takeProfitPercent/100);
- s.positions.push(position);s.entered.push(entryId);return {position,fill,transfer,reason:'Approved deterministic signal and shared risk checks',budget};
+ s.positions.push(position);s.entered.push(entryId);s.entryDays[day]=(s.entryDays[day]??0)+1;return {position,fill,transfer,reason:'Approved deterministic signal and shared risk checks',budget};
 }
 export function updateFunding(s:FleetPortfolio,p:Position,o:Observation,now:number){
  if(p.market.venue!=='futures')return 0;

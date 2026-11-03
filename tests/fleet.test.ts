@@ -10,6 +10,13 @@ import {newPortfolio,equity,openProposal,closePosition,riskCheck,simulateFill,ex
 import type {Observation,Candidate,Venue,Worker} from '../src/fleet/types';
 import {allocationPlan} from '../src/fleet/allocation';
 const time=Date.parse('2026-11-01T10:00:01Z');
+test('three daily entries shared across venues persist after closing and restarting; next day renews slots',()=>{
+ let s=newPortfolio(100,time);
+ for(let i=0;i<3;i++){const o=observation('COIN'+i,i%2?'futures':'spot'),marks=new Map([[o.market.id,o]]);const r=openProposal(s,proposal(o),marks,10,undefined,time);closePosition(s,r.position,o,'test');s=JSON.parse(JSON.stringify(s));}
+ const o=observation('FOUR'),marks=new Map([[o.market.id,o]]);assert.throws(()=>openProposal(s,proposal(o),marks,10,undefined,time),/three entries per day/);
+ assert.equal(allocationPlan(s,[proposal(o)],99,time).ids.length,0);
+ const tomorrow=time+86400000;o.time=tomorrow;o.candle+=86400000;openProposal(s,proposal(o),marks,10,undefined,tomorrow);assert.equal(s.positions.length,1);
+});
 test('adaptive envelopes scale with equity, reserve cash and never force a minimum-sized trade',()=>{
  for(const seed of [5,100]){const s=newPortfolio(seed,time),a=observation(),b=observation('BBB'),marks=new Map([a,b].map(o=>[o.market.id,o])),candidates=[proposal(a),proposal(b)];
  const plan=allocationPlan(s,candidates,seed);assert.equal(plan.perTrade,seed*.4);assert.equal(plan.reserve,seed*.2);
@@ -27,7 +34,7 @@ test('three workers share one balance; paper transfers conserve capital and rese
  const s=newPortfolio(5,time);const a=observation(),b=observation('BBB','futures'),c=observation('CCC');const marks=new Map([a,b,c].map(o=>[o.market.id,o]));
  openProposal(s,proposal(a),marks,20,undefined,time);const f=openProposal(s,proposal(b,'futures-scout'),marks,20,undefined,time);openProposal(s,proposal(c,'token-scout'),marks,20,undefined,time);
  assert.equal(s.positions.length,3);assert.ok(f.transfer>0);assert.ok(s.wallets.spot>=0&&s.wallets.futures>=-1e-10);assert.ok(equity(s,marks,time)<5);assert.ok(equity(s,marks,time)>4.98);assert.equal(s.seed,5);
- assert.throws(()=>openProposal(s,proposal(observation('DDD')),marks,20,undefined,time),/Three/);
+ assert.throws(()=>openProposal(s,proposal(observation('DDD')),marks,20,undefined,time),/three entries per day/);
 });
 test('duplicate underlying is blocked across workers and venues; restart preserves candle idempotency',()=>{
  const s=newPortfolio(5,time),a=observation(),b=observation('AAA','futures'),marks=new Map([a,b].map(o=>[o.market.id,o]));
