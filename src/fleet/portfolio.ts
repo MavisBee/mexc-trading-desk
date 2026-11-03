@@ -22,7 +22,7 @@ export function riskCheck(s:FleetPortfolio,marks:Map<string,Observation>,now:num
  // The isolated paper ledger has no external flows. Reset only when flat or continuously marked.
  if(s.risk&&riskDay(new Date(now))>s.risk.day&&!s.uncertain&&(s.positions.length===0||now-s.risk.lastSampleAt<=120000))s.risk=undefined;
  const result=assessAccountRisk(s.risk,{time:now,equity:value,complete:true,reconciled:!s.uncertain,permissionsSafe:true,flat:s.positions.length===0},[],now);s.risk=result.state;return result;}
-export function openProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation>,allocation:number,cap:number|undefined,now:number,takeProfitPercent=24){
+export function openProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation>,allocation:number,cap:number|undefined,now:number,takeProfitPercent=24,reservePercent=0){
  const o=c.observation;if(!c.eligible||!fresh(o,now)||c.id!==o.market.id)throw Error('Candidate evidence not approved');
  if(!Number.isFinite(allocation)||allocation<=0||allocation>100||cap!==undefined&&(!Number.isFinite(cap)||cap<=0))throw Error('Invalid allocation');
  if(!Number.isFinite(takeProfitPercent)||takeProfitPercent<0||takeProfitPercent>90)throw Error('Invalid allocation: take profit must be 0–90 percent');
@@ -33,11 +33,13 @@ export function openProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Obser
  const entryId=c.id+':'+o.candle;if(s.entered.includes(entryId))throw Error('Already entered on this candle');
  if(o.market.venue==='spot'&&c.side!=='long')throw Error('Spot cannot short');
  if(o.market.venue==='futures'&&(!o.funding||o.funding.next<=now))throw Error('Missing future funding schedule');
- const value=equity(s,marks,now);const budget=Math.min(value*allocation/100,cap??Infinity,o.market.maxNotional??Infinity,Math.max(0,s.wallets.spot+s.wallets.futures)/(1+o.market.fee));
+ if(!Number.isFinite(reservePercent)||reservePercent<0||reservePercent>100)throw Error('Invalid allocation reserve');
+ const value=equity(s,marks,now),existingRisk=s.positions.reduce((sum,p)=>sum+p.qty*p.entry*(.06+2*p.market.fee+.001),0);
+ const riskBudget=reservePercent?Math.max(0,risk.remaining-existingRisk)/(.06+2*o.market.fee+.001):Infinity;
+ const budget=Math.min(value*allocation/100/(reservePercent?1+o.market.fee:1),cap??Infinity,riskBudget,o.market.maxNotional??Infinity,Math.max(0,s.wallets.spot+s.wallets.futures-value*reservePercent/100)/(1+o.market.fee));
  const qty=floor(Math.min(budget/(o.asks[0][0]*1.0005),o.market.maxQty),o.market.step);
  if(qty<o.market.minQty||qty<=0)throw Error('Exchange minimum exceeds shared entry budget');
  const fill=simulateFill(o,qty,c.side==='long');if(fill.qty<o.market.minQty||fill.notional<o.market.minNotional||fill.notional>budget+1e-8)throw Error('Exchange minimum or budget blocks fill');
- const existingRisk=s.positions.reduce((sum,p)=>sum+p.qty*p.entry*(.06+2*p.market.fee+.001),0);
  if(existingRisk+fill.notional*(.06+2*o.market.fee+.001)>risk.remaining)throw Error('Shared remaining daily allowance cannot cover planned stops and costs');
  const total=fill.notional+fill.fee,venue=o.market.venue,other=venue==='spot'?'futures':'spot';let transfer=0;
  if(s.wallets[venue]<total){transfer=total-s.wallets[venue];if(transfer>s.wallets[other]+1e-8)throw Error('Insufficient shared cash');}

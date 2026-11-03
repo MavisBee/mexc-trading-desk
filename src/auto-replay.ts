@@ -7,7 +7,7 @@ export async function automaticReplay(store:Store,settings:Record<string,string>
  const candidate=fleet?.candidates?.find((c:any)=>c.eligible&&c.observation?.market?.venue===venue);
  const symbol=candidate?.observation?.market?.symbol??(venue==='spot'?'BTCUSDT':'BTC_USDT');
  const seed=Number.isFinite(fleet?.equity)&&fleet.equity>=1?Math.min(fleet.equity,100000):5;
- const input={venue,symbol,seed,allocation:Number(settings.RISK_RISK_PERCENT),interval:60000};
+ const input={venue,symbol,seed,allocation:settings.RISK_SIZING_MODE==='adaptive'?80:Number(settings.RISK_RISK_PERCENT),interval:60000};
  store.put('automaticReplay',{attempt:now,status:'running',input,next:index});
  try{const report=await run(store,input);store.put('automaticReplay',{attempt:now,completed:Date.now(),status:'completed',input,next:index+1,reportId:report.id,assessment:report.assessment});}
  catch{store.put('automaticReplay',{attempt:now,status:'failed',input,next:index,error:'Replay could not validate market data or exchange rules; retries after five minutes.'});}

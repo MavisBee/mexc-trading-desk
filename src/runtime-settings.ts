@@ -11,7 +11,7 @@ export function validateSettings(data: unknown): Record<string,string> {
     const s=String(value).trim();
     if (s.length>180 || /[\r\n#]/.test(s)) throw Error('Invalid setting');
     if(key==='BOT_POLL_INTERVAL_MS'&&(!Number.isInteger(Number(s))||Number(s)<5000||Number(s)>300000)) throw Error('Poll interval must be 5000–300000 ms');
-    if(key==='RISK_SIZING_MODE'&&!['equity','fixed'].includes(s))throw Error('Invalid sizing mode');
+    if(key==='RISK_SIZING_MODE'&&!['adaptive','equity','fixed'].includes(s))throw Error('Invalid sizing mode');
     if(key==='RISK_MAX_POSITION_USDT'&&(!Number.isFinite(Number(s))||Number(s)<=0||Number(s)>1000000)) throw Error('Paper position cap must be above 0 and at most 1000000 USDT');
     if(key==='RISK_RISK_PERCENT'&&(!Number.isFinite(Number(s))||Number(s)<0.1||Number(s)>100)) throw Error('Allocation must be 0.1–100 percent');
     if(key==='PAPER_TAKE_PROFIT_PERCENT'&&(!s||!Number.isFinite(Number(s))||Number(s)<0||Number(s)>90))throw Error('Invalid take-profit percentage');

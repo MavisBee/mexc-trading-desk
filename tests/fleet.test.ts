@@ -8,7 +8,19 @@ import {PublicData,spotCloses,spotMarket,futuresMarket} from '../src/fleet/data'
 import {evaluate,screenToken,missingTokenSafety} from '../src/fleet/strategy';
 import {newPortfolio,equity,openProposal,closePosition,riskCheck,simulateFill,exitSignal,updateFunding,validatePortfolio} from '../src/fleet/portfolio';
 import type {Observation,Candidate,Venue,Worker} from '../src/fleet/types';
+import {allocationPlan} from '../src/fleet/allocation';
 const time=Date.parse('2026-11-01T10:00:01Z');
+test('adaptive envelopes scale with equity, reserve cash and never force a minimum-sized trade',()=>{
+ for(const seed of [5,100]){const s=newPortfolio(seed,time),a=observation(),b=observation('BBB'),marks=new Map([a,b].map(o=>[o.market.id,o])),candidates=[proposal(a),proposal(b)];
+ const plan=allocationPlan(s,candidates,seed);assert.equal(plan.perTrade,seed*.4);assert.equal(plan.reserve,seed*.2);
+ for(const c of candidates)openProposal(s,c,marks,plan.allocationPercent,undefined,time,24,20);
+ assert.equal(s.positions.length,2);assert.ok(s.wallets.spot+s.wallets.futures>=equity(s,marks,time)*.2-1e-8);
+ }
+ const s=newPortfolio(5,time),o=observation();o.market.minNotional=10;const c=proposal(o),marks=new Map([[o.market.id,o]]),plan=allocationPlan(s,[c],5);
+ assert.equal(plan.perTrade,4);assert.throws(()=>openProposal(s,c,marks,plan.allocationPercent,undefined,time,24,20),/minimum/);assert.equal(s.positions.length,0);
+ assert.equal(allocationPlan(s,[],5).perTrade,0);
+});
+test('adaptive allocation never treats duplicate venues as diversification',()=>{const s=newPortfolio(5,time),a=proposal(observation()),b=proposal(observation('AAA','futures'));assert.equal(allocationPlan(s,[a,b],5).ids.length,1);});
 function observation(base='AAA',venue:Venue='spot',price=1):Observation{return {market:{id:venue+':'+base,symbol:base+(venue==='spot'?'USDT':'_USDT'),base,venue,step:.001,minQty:.001,maxQty:100000,minNotional:.001,fee:.001,contractSize:1},time,price,bids:[[price*.9999,10000]],asks:[[price*1.0001,10000]],closes:Array.from({length:30},(_,i)=>price*(.5+i/60)),candle:time-900001,volume24:2000000,funding:venue==='futures'?{rate:.0001,next:time+1000,cycle:28800000}:undefined};}
 function proposal(o:Observation,worker:Worker='spot-scout'):Candidate{return {...evaluate(worker,o,time),eligible:true,reasons:[],side:'long'};}
 test('three workers share one balance; paper transfers conserve capital and reserve futures margin',()=>{

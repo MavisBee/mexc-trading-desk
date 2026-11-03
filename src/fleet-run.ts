@@ -1,3 +1,4 @@
+import {allocationPlan} from './fleet/allocation';
 import './env';
 import {monitorDuring} from './monitor-during';
 import {advanceSelectedTickets,selectTickets,selectedMarkets,recordResearchRuntime,reviewSelectedGaps} from './selected-tickets';
@@ -72,14 +73,18 @@ export async function runFleet(once=process.argv.includes('--once')){
     for(const p of [...portfolio.positions]){const o=marks.get(p.market.id);if(!fresh(o,Date.now()))continue;const oldStop=p.stop;const reason=exitSignal(p,o,portfolio.risk?.locked===true);if(p.stop!==oldStop)events.push({kind:'fleet_stop_moved',payload:{symbol:p.market.symbol,reason:'Paper stop tightened; never loosened',oldStop,stop:p.stop}});if(reason){try{events.push({kind:'fleet_close',payload:closePosition(portfolio,p,o,reason)});}catch{p.exitReason=reason;events.push({kind:'fleet_exit_blocked',payload:{symbol:p.market.symbol,reason:'Exit depth unavailable; position remains open'}});}}}
     persist(()=>{store.put('fleetPortfolio',portfolio);for(const e of events)store.event(e.kind,e.payload);});events.length=0;
     const approved=candidates.filter(c=>c.eligible).sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));
+    const adaptive=process.env.RISK_SIZING_MODE==='adaptive';
+    const plan=adaptive&&fullyMarked?allocationPlan(portfolio,approved,equity(portfolio,marks,Date.now())):undefined;
+    if(plan)store.put('allocationPlan',{...plan,time:Date.now()});
     for(const c of approved){
+     if(adaptive&&(!plan||!plan.ids.includes(c.id)||plan.allocationPercent<=0))continue;
      try{
       if(Date.now()-c.time>60000)throw Error('Candidate expired; wait for a new scan');
       if(!fullyMarked)throw Error('Shared portfolio valuation incomplete');
       // Refresh and rescore immediately before a simulated order, never execute stale scan quotes.
       const o=await observe(client,c.observation!.market,cat.volumes[c.observation!.market.id]??0);const proposal=evaluate(c.worker,o);marks.set(o.market.id,o);
       if(proposal.side!==c.side||o.candle!==c.observation!.candle)throw Error('Candidate direction or candle changed; wait for a new scan');
-      const result=openProposal(portfolio,proposal,marks,Number(process.env.RISK_RISK_PERCENT??1),process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,Date.now(),Number(process.env.PAPER_TAKE_PROFIT_PERCENT??24));
+      const result=openProposal(portfolio,proposal,marks,plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),plan?plan.perTrade/(1+o.market.fee):process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,Date.now(),Number(process.env.PAPER_TAKE_PROFIT_PERCENT??24),adaptive?20:0);
       events.push({kind:'fleet_open',payload:{worker:c.worker,symbol:o.market.symbol,venue:o.market.venue,side:proposal.side,score:proposal.score,...result.fill,reason:result.reason}});
       if(result.transfer)events.push({kind:'fleet_paper_transfer',payload:{amount:result.transfer,to:o.market.venue,reason:'Simulated own-wallet funding; no real transfer'}});
       c.score=proposal.score;c.time=proposal.time;c.observation=o;c.reasons=['paper_entry_filled'];
@@ -94,7 +99,7 @@ export async function runFleet(once=process.argv.includes('--once')){
     round++;
     persist(()=>{
      store.put('fleetPortfolio',portfolio);store.put('fleetRound',round);store.put('fleetStats',stats);store.put('fleetDecisionKeys',previousKeys);
-     store.put('fleetView',{time:Date.now(),equity:value,portfolio,positions:positionViews,candidates,stats,round,allocation:Number(process.env.RISK_RISK_PERCENT??1),coverage:{spot:cat!.spot.filter(m=>['BTC','ETH','XRP','DOGE','LTC','ADA','AVAX','DOT','BCH'].includes(m.base)).length,futures:cat!.futures.length,dex:'Exact MEXC EVM address context for listed opportunity markets; Solana disabled'},assumptions:'Paper only. Metadata fee estimates, observed depth, 0.05% additional slippage, estimated funding. No latency/queue or full liquidation model.'});
+     store.put('fleetView',{time:Date.now(),equity:value,portfolio,positions:positionViews,candidates,stats,round,allocation:plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),allocationPlan:plan??null,coverage:{spot:cat!.spot.filter(m=>['BTC','ETH','XRP','DOGE','LTC','ADA','AVAX','DOT','BCH'].includes(m.base)).length,futures:cat!.futures.length,dex:'Exact MEXC EVM address context for listed opportunity markets; Solana disabled'},assumptions:'Paper only. Metadata fee estimates, observed depth, 0.05% additional slippage, estimated funding. No latency/queue or full liquidation model.'});
      if(value!==null)store.event('fleet_equity',{equity:value});for(const e of events)store.event(e.kind,e.payload);saveStatus(value===null?'valuation blocked':'waiting',{message:'Scan complete. Waiting for next cycle; real orders remain disabled.'});
     });
     console.log(JSON.stringify({round,equity:value,positions:portfolio.positions.length,candidates:candidates.length,live:false}));
