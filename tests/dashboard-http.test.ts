@@ -5,6 +5,18 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createDashboard} from '../src/dashboard';
 import {request} from 'node:http';
+test('HTTPS hosting requires exact host and origin, secure cookies and private state',async()=>{
+ assert.throws(()=>createDashboard({publicOrigin:'http://desk.example'}));
+ assert.throws(()=>createDashboard({publicOrigin:'https://desk.example/path'}));
+ const dir=mkdtempSync(join(tmpdir(),'mexc-cloud-test-')),app=createDashboard({port:0,dir,publicOrigin:'https://desk.example',launch:()=>{}});
+ await new Promise<void>(resolve=>app.server.listen(0,'127.0.0.1',resolve));const url='http://127.0.0.1:'+(app.server.address() as {port:number}).port;
+ const call=(path:string,host='desk.example',origin='https://desk.example',body?:unknown)=>new Promise<{status:number;cookie?:string[]}>((resolve,reject)=>{
+ const req=request(url+path,{method:body?'POST':'GET',headers:{Host:host,Origin:origin,'Content-Type':'application/json'}},res=>{res.resume();resolve({status:res.statusCode!,cookie:res.headers['set-cookie']});});req.on('error',reject);req.end(body?JSON.stringify(body):undefined);});
+ try{assert.equal((await call('/healthz','healthcheck.railway.app')).status,200);assert.equal((await call('/api/state')).status,401);assert.equal((await call('/','evil.example')).status,403);
+ assert.equal((await call('/api/login','desk.example','https://evil.example',{key:app.bootstrap})).status,403);
+ const login=await call('/api/login','desk.example','https://desk.example',{key:app.bootstrap});assert.equal(login.status,200);assert.match(login.cookie![0],/; Secure/);
+ }finally{app.server.closeAllConnections();await new Promise<void>(resolve=>app.server.close(()=>resolve()));rmSync(dir,{recursive:true,force:true});}
+});
 
 test('dashboard authentication, CSRF, settings isolation, request limits and action allowlist',async()=>{
   const dir=mkdtempSync(join(tmpdir(),'mexc-http-test-'));const actions:string[]=[];

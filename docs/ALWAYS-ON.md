@@ -10,7 +10,7 @@ Vercel Functions have bounded execution time. Vercel's newer Daemons can run con
 
 `mexc-desk.service` runs the dashboard and its three managed paper workers at boot. systemd restarts the dashboard after process failure. The dashboard restarts an unexpectedly exited worker after 30 seconds. Start/Stop choice is persisted: pressing Stop prevents automatic resumption, including after reboot. To resume, press Start. This is process recovery, not a guarantee against server outages, corrupt storage or missed stops. Review Activity and freshness after any interruption.
 
-The dashboard listens only on 127.0.0.1. Do not open port 4317 publicly, change it to 0.0.0.0, or put keys in URLs sent to others. Use a private SSH tunnel initially. Phone access requires a private VPN or an authenticated HTTPS gateway, to be configured separately; it is not enabled by this file.
+By default the dashboard listens only on 127.0.0.1. For this VPS setup, keep that default and use a private SSH tunnel; do not open port 4317 publicly. The explicit HTTPS proxy configuration for Railway is documented in [Railway and Oracle setup](RAILWAY-AND-ORACLE.md). Never put access keys in URLs sent to others.
 
 ## Deployment checklist for the selected server
 

@@ -1,6 +1,6 @@
 import './env';
 import {monitorDuring} from './monitor-during';
-import {advanceSelectedTickets,selectTickets,selectedMarkets,recordResearchRuntime} from './selected-tickets';
+import {advanceSelectedTickets,selectTickets,selectedMarkets,recordResearchRuntime,reviewSelectedGaps} from './selected-tickets';
 import {recordCounterfactuals} from './counterfactual';
 import {Store} from './storage';
 import {acquireProcessLock} from './process-lock';
@@ -62,7 +62,8 @@ export async function runFleet(once=process.argv.includes('--once')){
     const scans=await monitorDuring(Promise.allSettled([scanMarkets(client,cat,'spot-scout',round).then(recordScan),scanMarkets(client,cat,'futures-scout',round).then(recordScan),scanOpportunities(client,cat,round).then(recordScan)]),monitor);
     if(persistenceFailed)throw Error("Research persistence failed");
     const candidates:Candidate[]=scans.flatMap((r,i)=>r.status==='fulfilled'?r.value:[{worker:workers[i],id:workers[i]+':error',symbol:'Data unavailable',time:Date.now(),score:0,side:'long' as const,eligible:false,reasons:['worker_data_source_unavailable']}]);
-    try{selectTickets(store,candidates);}catch{persistenceFailed=true;throw Error('Research persistence failed');}
+      await monitorDuring(reviewSelectedGaps(store,client),monitor);
+      try{selectTickets(store,candidates);}catch{persistenceFailed=true;throw Error('Research persistence failed');}
     // Re-mark held positions after scanning; an old quote cannot approve spending.
     for(const p of portfolio.positions){try{marks.set(p.market.id,await observe(client,p.market,cat.volumes[p.market.id]??0));}catch{marks.delete(p.market.id);}}
     fullyMarked=portfolio.positions.every(p=>fresh(marks.get(p.market.id),Date.now()));

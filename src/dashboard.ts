@@ -28,8 +28,12 @@ async function body(req:IncomingMessage){
   const value=JSON.parse(raw||'{}');if(!value||typeof value!=='object'||Array.isArray(value))throw Error('Invalid request body');return value;
 }
 const commands:Record<string,string[]>={refresh:['dist/doctor-run.js'],tick:['dist/fleet-run.js','--once'],start:['dist/fleet-run.js'],analyze:['dist/analyze-run.js'],demo:['dist/demo-run.js']};
-export function createDashboard(options:{port?:number;dir?:string;webDir?:string;launch?: (action:string)=>void}={}){
-  const port=options.port??4317,dir=options.dir??'data';const bootstrap=accessKey(dir),store=new Store(join(dir,'bot.sqlite'));
+export function createDashboard(options:{port?:number;dir?:string;webDir?:string;publicOrigin?:string;launch?: (action:string)=>void}={}){
+  const publicOrigin=options.publicOrigin??process.env.DESK_PUBLIC_ORIGIN;
+  if(publicOrigin){const u=new URL(publicOrigin);if(u.protocol!=='https:'||u.origin!==publicOrigin||u.username||u.password)throw Error('Invalid HTTPS public origin');}
+  const port=options.port??Number(process.env.PORT??4317),dir=options.dir??'data';
+  if(!Number.isInteger(port)||port<0||port>65535)throw Error('Invalid port');
+  const bootstrap=accessKey(dir),store=new Store(join(dir,'bot.sqlite'));
   const sessions=new Map<string,{csrf:string;expires:number;writes:number[]}>();let attempts:number[]=[];
   let child:ChildProcess|undefined,busy=false,task='',lastResult='',closing=false;
   let replayBusy=false,replayLast=0;
@@ -54,12 +58,14 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
   }
   const server=createServer(async(req,res)=>{
     const address=server.address();const actualPort=typeof address==='object'&&address?address.port:port;
-    const origin='http://127.0.0.1:'+actualPort;
+    const origin=publicOrigin??'http://127.0.0.1:'+actualPort;
     const json=(code:number,value:unknown)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
     res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
     res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');
-    if(req.headers.host!=='127.0.0.1:'+actualPort||req.headers['sec-fetch-site']==='cross-site'){json(403,{error:'Local requests only'});return;}
+    if(req.url==='/healthz'&&req.method==='GET'){json(200,{ok:true});return;}
+    if(publicOrigin)res.setHeader('Strict-Transport-Security','max-age=31536000');
+    if(req.headers.host!==new URL(origin).host||req.headers['sec-fetch-site']==='cross-site'){json(403,{error:'Invalid request origin'});return;}
     try{
       if(req.url==='/api/login'&&req.method==='POST'){
         if(req.headers.origin!==origin){json(403,{error:'Invalid origin'});return;}
@@ -68,7 +74,7 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
         for(const[id,s]of sessions)if(s.expires<Date.now())sessions.delete(id);
         if(sessions.size>=16)sessions.delete(sessions.keys().next().value!);
         const id=randomBytes(32).toString('hex'),csrf=randomBytes(32).toString('hex');sessions.set(id,{csrf,expires:Date.now()+8*3600000,writes:[]});
-        res.setHeader('Set-Cookie','desk_session='+id+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800');json(200,{ok:true});return;
+        res.setHeader('Set-Cookie','desk_session='+id+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800'+(publicOrigin?'; Secure':''));json(200,{ok:true});return;
       }
       const id=req.headers.cookie?.match(/(?:^|;\s*)desk_session=([a-f0-9]{64})(?:;|$)/)?.[1]??'';const session=sessions.get(id);
       if(req.url?.startsWith('/api/')){
@@ -100,7 +106,7 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
   server.requestTimeout=10000;server.headersTimeout=10000;
   server.once('listening',()=>{if(desired){try{launch('start');}catch{lastResult='Automatic startup failed; inspect local service';}}});
   server.on('close',()=>{closing=true;if(retry)clearTimeout(retry);child?.kill();sessions.clear();store.close();});
-  return {server,port,bootstrap,dir};
+  return {server,port,bootstrap,dir,publicOrigin};
 }
 export function startDashboard(){const app=createDashboard();
   app.server.once('error',(error:NodeJS.ErrnoException)=>{
@@ -111,7 +117,8 @@ export function startDashboard(){const app=createDashboard();
     }else{console.error('Dashboard could not start: local port unavailable.');app.server.emit('close');process.exitCode=1;}
   });
   const stop=()=>{app.server.close();app.server.closeAllConnections();};process.once('SIGINT',stop);process.once('SIGTERM',stop);
-  app.server.listen(app.port,'127.0.0.1',()=>{
+  app.server.listen(app.port,app.publicOrigin?'0.0.0.0':'127.0.0.1',()=>{
+    if(app.publicOrigin){console.log('Trading desk: '+app.publicOrigin+' — sign in with data/dashboard-access.key.');return;}
     const url='http://127.0.0.1:'+app.port+'/#access='+app.bootstrap;
     // A local shortcut carries the bootstrap key in its fragment (never sent in an HTTP URL).
     writeFileSync(join(app.dir,'Open Trading Desk.url'),'[InternetShortcut]\r\nURL='+url+'\r\n',{mode:0o600});

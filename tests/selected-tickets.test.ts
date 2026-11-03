@@ -6,7 +6,26 @@ import {join} from 'node:path';
 import {Store} from '../src/storage';
 import {selectTickets,advanceSelectedTickets,selectedView,selectedMarkets,recordResearchRuntime,researchDay} from '../src/selected-tickets';
 import type {Candidate,Observation} from '../src/fleet/types';
+import {reviewSelectedGaps} from '../src/selected-tickets';
+import {PublicData} from '../src/fleet/data';
 const t=Date.UTC(2026,10,2,10),second=1000;
+test('outage candles document possible touches without inventing fills; failures retry',async()=>{
+ const s=new Store(':memory:');try{enter(s);const before=selected(s).realized;advanceSelectedTickets(s,[],t+180000);
+ let fail=true,calls=0;const client=new PublicData(async()=>{calls++;if(fail)throw Error('offline');return new Response(JSON.stringify([0,1,2].map(i=>[t+i*60000,100,120,90,101])));});
+ await reviewSelectedGaps(s,client,t+180000);assert.equal(selected(s).gapReview,undefined);
+ await reviewSelectedGaps(s,client,t+181000);assert.equal(calls,1);
+ fail=false;await reviewSelectedGaps(s,client,t+300000);
+ const p=selected(s);assert.equal(p.status,'interrupted');assert.equal(p.realized,before);assert.equal(p.gapReview?.complete,true);assert.ok(p.gapReview?.possibleTouches.includes('Stop'));assert.ok(p.gapReview?.possibleTouches.includes('TP3'));assert.equal(selectedView(s,t).days[0].closed,0);
+ await reviewSelectedGaps(s,client,t+500000);assert.equal(calls,2);
+ }finally{s.close();}
+});
+test('missing outage minutes remain partial and flat markets may select zero trades',async()=>{
+ const s=new Store(':memory:');try{const flat=observation();flat.closes=Array(60).fill(100);selectTickets(s,[candidate(flat)],t);assert.equal(selectedView(s,t).tickets.length,0);
+ enter(s);advanceSelectedTickets(s,[],t+180000);
+ const client=new PublicData(async()=>new Response(JSON.stringify([[t,100,101,99,100],[t+120000,100,101,99,100]])));
+ await reviewSelectedGaps(s,client,t+180000);assert.equal(selected(s).gapReview?.complete,false);assert.equal(selected(s).status,'interrupted');
+ }finally{s.close();}
+});
 function observation(time=t,price=100,base='AAA',short=false,venue:'spot'|'futures'='spot'):Observation{return {market:{id:venue+':'+base,symbol:base+(venue==='spot'?'USDT':'_USDT'),base,venue,step:.001,minQty:.001,maxQty:10000,minNotional:.01,fee:.001,contractSize:1},time,price,bids:[[price*.9999,100]],asks:[[price*1.0001,100]],closes:Array.from({length:60},(_,i)=>short?160-i:40+i),candle:Math.floor(time/900000)*900000-900000,volume24:2000000,funding:venue==='futures'?{rate:.0001,next:t+8*3600000,cycle:8*3600000}:undefined};}
 function candidate(o=observation()):Candidate{return {id:o.market.id,worker:o.market.venue==='spot'?'spot-scout':'futures-scout',symbol:o.market.symbol,time:o.time,score:0,side:'long',eligible:false,reasons:[],observation:o};}
 function selected(s:Store){return selectedView(s,t).tickets[0];}

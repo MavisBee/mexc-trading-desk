@@ -1,5 +1,6 @@
 import {Store} from './storage';
 import {evaluate} from './fleet/strategy';
+import {PublicData} from './fleet/data';
 import type {Candidate,Market,Observation,Side,Worker} from './fleet/types';
 
 const VERSION='selected-trend-v1', GAP=120000, DAY=86400000;
@@ -12,6 +13,8 @@ interface Ticket {
  evidence:Record<string,unknown>;reason:string;entry?:number;entered?:number;closed?:number;
  qty:number;stop?:number;targets:number[];hit:boolean[];peak?:number;mark?:number;
  realized:number;openPnl?:number;fundingBoundary?:number;events:Event[];
+ gapReview?:{checked:number;complete:boolean;bars:number;from:number;to:number;low:number;high:number;possibleTouches:string[]};
+ gapAttempt?:number;
 }
 function setup(s:Store){s.db.exec(`CREATE TABLE IF NOT EXISTS selected_tickets(id TEXT PRIMARY KEY,day TEXT NOT NULL,status TEXT NOT NULL,selected INTEGER NOT NULL,payload TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS selected_ticket_status ON selected_tickets(status);
@@ -42,6 +45,39 @@ function size(o:Observation,side:Side){
  return {qty,price};
 }
 function interrupt(p:Ticket,time:number,reason:string){p.status='interrupted';p.closed=time;p.openPnl=undefined;event(p,time,'unknown',reason);}
+/** Review missed evidence separately from execution. Never resurrect or settle an interrupted ticket. */
+export async function reviewSelectedGaps(s:Store,client:PublicData,now=Date.now()){
+ setup(s);
+ const p=all(s).find(p=>p.status==='interrupted'&&p.events.some(e=>e.kind==='unknown'&&e.reason.includes('two minutes'))&&!p.gapReview&&now-(p.gapAttempt??0)>=120000);
+ if(!p)return;
+ p.gapAttempt=now;save(s,p);
+ const from=Math.floor(p.lastSeen/60000)*60000,to=Math.floor((p.closed??now)/60000)*60000;
+ // Bounded review of the first 499 closed minutes; larger outages remain explicitly partial.
+ const end=Math.min(to,from+499*60000);
+ try{
+  let bars:{time:number;open:number;high:number;low:number;close:number}[];
+  if(p.market.venue==='spot'){
+   const raw=await client.mexc('/api/v3/klines',{symbol:p.market.symbol,interval:'1m',startTime:String(from),endTime:String(end-1),limit:'500'});
+   if(!Array.isArray(raw))throw Error('Missing candles');
+   bars=raw.map((r:any)=>({time:Number(r[0]),open:Number(r[1]),high:Number(r[2]),low:Number(r[3]),close:Number(r[4])}));
+  }else{
+   const raw=await client.mexc('/api/v1/contract/kline/'+p.market.symbol,{interval:'Min1',start:String(from/1000),end:String(end/1000)});
+   if(!Array.isArray(raw.time))throw Error('Missing candles');
+   bars=raw.time.map((t:any,i:number)=>({time:Number(t)*1000,open:Number(raw.open?.[i]),high:Number(raw.high?.[i]),low:Number(raw.low?.[i]),close:Number(raw.close?.[i])}));
+  }
+  bars=bars.filter(b=>b.time>=from&&b.time<end&&b.time+60000<=now).sort((a,b)=>a.time-b.time);
+  if(!bars.length||bars.some((b,i)=>!Object.values(b).every(Number.isFinite)||b.time%60000!==0||Math.min(b.low,b.open,b.close)<=0||b.high<Math.max(b.open,b.close)||b.low>Math.min(b.open,b.close)||i>0&&b.time<=bars[i-1].time))throw Error('Invalid candles');
+  const low=Math.min(...bars.map(b=>b.low)),high=Math.max(...bars.map(b=>b.high));
+  const levels:[string,number|undefined][]=[['Entry trigger',p.trigger],['Stop',p.stop],...p.targets.map((v,i)=>['TP'+(i+1),v] as [string,number])];
+  const possibleTouches=levels.filter(([,v])=>v!==undefined&&bars.some(b=>b.low<=v&&b.high>=v)).map(([name])=>name);
+  const complete=end===to&&bars[0].time===from&&bars.at(-1)!.time+60000===to&&bars.every((b,i)=>i===0||b.time-bars[i-1].time===60000);
+  // Re-read to avoid overwriting concurrent monitor updates during the request.
+  const current=all(s).find(x=>x.id===p.id);if(!current)return;
+  current.gapReview={checked:now,complete,bars:bars.length,from:bars[0].time,to:bars.at(-1)!.time+60000,low,high,possibleTouches};
+  current.events.push({time:now,kind:'gap_review',reason:(complete?'Closed-minute coverage recovered':'Partial closed-minute coverage only')+'. Possible level touches: '+(possibleTouches.join(', ')||'none in returned ranges')+'. Boundary minutes may include time before the gap. Intraminute order and fills are unknown; no P&L reconstructed.'});
+  save(s,current);
+ }catch{ /* Saved attempt is retried after two minutes. Missing evidence never becomes a result. */ }
+}
 /** No synthetic fills across downtime. Called even when every network request fails. */
 export function advanceSelectedTickets(s:Store,observations:Observation[],now=Date.now()){
  setup(s);s.transaction(()=>{
