@@ -1,6 +1,6 @@
 # Railway and Oracle deployment — paper trading desk
 
-Prepared November 3, 2026. No cloud deployment has been performed. This release remains paper-only. Hosting does not unlock real orders. Use ONE active host for the authoritative research history; do not run competing copies and later merge SQLite files.
+Updated November 4, 2026. The user reports a Railway deployment; its configuration and history migration still require verification. This release remains paper-only. Hosting does not unlock real orders. Use ONE active host for the authoritative research history; do not run competing copies and later merge SQLite files.
 
 ## Railway: settings in one place
 
@@ -17,7 +17,7 @@ Prepared November 3, 2026. No cloud deployment has been performed. This release 
    ```
 
    Leave build/start commands unset so Docker handles them. Add healthcheck path `/healthz`. This checks the web process only, not exchange connectivity or strategy readiness. Redeploy after setting the domain variable. The public URL must use HTTPS. Default local mode still binds only to loopback. Docker initializes volume ownership then runs Node as the unprivileged `node` user.
-4. Public paper scanning does not need MEXC or DexScreener keys. Optional DeepSeek credit is separate from hosting: put DEEPSEEK_API_KEY in Railway Variables only if you want chat/notes. Keep exchange keys out initially; balance inspection can be configured separately with permissions and outbound IP restrictions checked. Never enable withdrawals/transfers.
+4. Public paper scanning does not need MEXC or DexScreener keys. DeepSeek credit is separate from hosting: set DEEPSEEK_API_KEY in Railway Variables for automatic candidate review and chat/notes. Without it, new demo portfolio entries fail closed; public scanning and protective monitoring continue. Keep exchange keys out initially; balance inspection can be configured separately with permissions and outbound IP restrictions checked. Never enable withdrawals/transfers.
 5. On your computer install the Railway CLI, authenticate, and select the project/service:
 
    ```powershell

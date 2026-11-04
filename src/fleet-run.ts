@@ -1,3 +1,4 @@
+import {EntryRecovery} from './fleet/recovery';
 import {reviewTrade,recordReviewOutcome,approvalApplies} from './ai/trade-review';
 import {riskDay} from './risk/daily';
 import {allocationPlan} from './fleet/allocation';
@@ -28,6 +29,7 @@ export async function runFleet(once=process.argv.includes('--once')){
   for(const worker of workers)stats[worker]??={evaluated:0,proposals:0,blocked:0};
   const saveStatus=(status:string,details:Record<string,unknown>={})=>store.put('fleetStatus',{status,time:Date.now(),round,workers,stats,...details});
   let persistenceFailed=false;
+  const recovery=new EntryRecovery(Date.now());let lastPass=Date.now();store.put('entryRecovery',recovery.view(Date.now()));
   let unavailable=store.get<{status:string}>('fleetStatus')?.status==='data unavailable';
   const previousHeartbeat=store.get<number>('fleetHeartbeat');
   if(previousHeartbeat&&Date.now()-previousHeartbeat>120000)store.event('monitoring_gap',{reason:'Worker was not observed during this interval. Cause unknown; no missing prices or fills reconstructed.',from:previousHeartbeat,to:Date.now(),durationMs:Date.now()-previousHeartbeat});
@@ -39,6 +41,7 @@ export async function runFleet(once=process.argv.includes('--once')){
    const researchMarkets=selectedMarkets(store);
    const markets=new Map([...portfolio.positions.map(p=>({market:p.market,volume24:cat?.volumes[p.market.id]??0})),...researchMarkets].map(p=>[p.market.id,p]));
    const observations=await Promise.allSettled([...markets.values()].map(p=>observe(client,p.market,cat?.volumes[p.market.id]??p.volume24)));
+   if(observations.some(r=>r.status==='rejected')){recovery.fail(Date.now());store.put('entryRecovery',recovery.view(Date.now()));}
    for(const r of observations)if(r.status==='fulfilled')marks.set(r.value.market.id,r.value);
    try{advanceSelectedTickets(store,[...marks.values()]);recordResearchRuntime(store);store.put('selectedResearchMonitor',{time:Date.now(),requested:researchMarkets.length,valid:researchMarkets.filter(p=>marks.has(p.market.id)).length});}catch{persistenceFailed=true;throw Error('Research persistence failed');}
    for(const p of portfolio.positions){const o=marks.get(p.market.id);if(fresh(o,Date.now())){const amount=updateFunding(portfolio,p,o,Date.now());if(amount)events.push({kind:'fleet_funding',payload:{symbol:p.market.symbol,amount,reason:'Estimated funding during protective check'}});}}
@@ -49,6 +52,7 @@ export async function runFleet(once=process.argv.includes('--once')){
   await monitor();
   do{
    try{
+    if(Date.now()-lastPass>120000)recovery.fail(Date.now());
     store.put('fleetHeartbeat',Date.now());saveStatus('scanning',{message:'Three workers collecting public evidence. One shared paper ledger.'});
     const marks=new Map<string,Observation>();const events:{kind:string;payload:Record<string,unknown>}[]=[];
     // Position monitoring takes priority over finding new entries.
@@ -67,7 +71,9 @@ export async function runFleet(once=process.argv.includes('--once')){
     if(persistenceFailed)throw Error("Research persistence failed");
     const candidates:Candidate[]=scans.flatMap((r,i)=>r.status==='fulfilled'?r.value:[{worker:workers[i],id:workers[i]+':error',symbol:'Data unavailable',time:Date.now(),score:0,side:'long' as const,eligible:false,reasons:['worker_data_source_unavailable']}]);
       await monitorDuring(reviewSelectedGaps(store,client),monitor);
-      try{selectTickets(store,candidates);}catch{persistenceFailed=true;throw Error('Research persistence failed');}
+      const healthy=fullyMarked&&scans.every(r=>r.status==='fulfilled')&&candidates.length>0&&candidates.every(c=>!!c.observation&&fresh(c.observation,Date.now()));
+      const entryRecovery=recovery.sample(healthy,Date.now());store.put('entryRecovery',entryRecovery);
+      try{if(entryRecovery.ready)selectTickets(store,candidates);}catch{persistenceFailed=true;throw Error('Research persistence failed');}
     // Re-mark held positions after scanning; an old quote cannot approve spending.
     for(const p of portfolio.positions){try{marks.set(p.market.id,await observe(client,p.market,cat.volumes[p.market.id]??0));}catch{marks.delete(p.market.id);}}
     fullyMarked=portfolio.positions.every(p=>fresh(marks.get(p.market.id),Date.now()));
@@ -83,6 +89,7 @@ export async function runFleet(once=process.argv.includes('--once')){
      let aiReviewId:string|undefined;
      if(adaptive&&(!plan||!plan.ids.includes(c.id)||plan.allocationPercent<=0))continue;
      try{
+      if(!recovery.view(Date.now()).ready)throw Error('Shared restart recovery: observe before entering');
       if(Date.now()-c.time>60000)throw Error('Candidate expired; wait for a new scan');
       if(!fullyMarked)throw Error('Shared portfolio valuation incomplete');
       // Preflight on an isolated copy avoids spending AI credit on an impossible order.
@@ -93,6 +100,7 @@ export async function runFleet(once=process.argv.includes('--once')){
       // Refresh and rescore immediately before a simulated order, never execute stale scan quotes.
       const o=await observe(client,c.observation!.market,cat.volumes[c.observation!.market.id]??0);const proposal=evaluate(c.worker,o);marks.set(o.market.id,o);
       if(proposal.side!==c.side||o.candle!==c.observation!.candle)throw Error('Candidate direction or candle changed; wait for a new scan');
+      if(!recovery.view(Date.now()).ready)throw Error('Shared recovery restarted during AI review');
       if(!approvalApplies(review,proposal))throw Error('Candidate AI approval expired or fresh evidence no longer qualifies');
       const result=openProposal(portfolio,proposal,marks,plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),plan?plan.perTrade/(1+o.market.fee):process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,Date.now(),Number(process.env.PAPER_TAKE_PROFIT_PERCENT??24),adaptive?20:0);
       recordReviewOutcome(store,review.id,'paper_filled',result.position.id);
@@ -114,9 +122,10 @@ export async function runFleet(once=process.argv.includes('--once')){
      if(value!==null)store.event('fleet_equity',{equity:value});for(const e of events)store.event(e.kind,e.payload);saveStatus(value===null?'valuation blocked':'waiting',{message:'Scan complete. Waiting for next cycle; real orders remain disabled.'});
     });
     console.log(JSON.stringify({round,equity:value,positions:portfolio.positions.length,candidates:candidates.length,live:false}));
-    unavailable=false;
+    lastPass=Date.now();unavailable=false;
    }catch{
     if(persistenceFailed)throw Error('Fleet persistence failure; restart requires reviewing the ledger');
+    recovery.fail(Date.now());store.put('entryRecovery',recovery.view(Date.now()));
     saveStatus('data unavailable',{message:'Cycle stopped: market data could not be validated. Retrying without new entries.'});if(!unavailable)store.event('fleet_cycle_blocked',{reason:'Cycle data unavailable; no new entries until validated'});unavailable=true;if(once)throw Error('Fleet cycle failed');
    }
    if(once||isShuttingDown())break;await monitorDuring(sleep(Math.max(60000,Number(process.env.BOT_POLL_INTERVAL_MS??60000))),monitor);
