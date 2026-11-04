@@ -5,7 +5,16 @@ export function chatSnapshot(store:Store, running:boolean, now=Date.now()) {
   const f=store.get<any>('fleetView');
   const number=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)?v:null;
   const label=(v:unknown)=>typeof v==='string'?v.slice(0,160):null;
+  const recovery=store.get<any>('entryRecovery');
+  const portfolio=store.get<any>('fleetPortfolio');
+  const recentExits=store.db.prepare("SELECT time,payload FROM events WHERE kind='fleet_close' ORDER BY id DESC LIMIT 10").all().map(row=>{
+    const p=JSON.parse(String(row.payload));
+    return {time:label(row.time),symbol:label(p.symbol),venue:label(p.venue),side:label(p.side),quantity:number(p.qty),exitPrice:number(p.price),netPnl:number(p.pnl),reason:label(p.reason)};
+  });
   return {capturedAt:new Date(now).toISOString(),mode:'paper',running,liveEnabled:false,
+    recovery:recovery?{entryGatePassed:recovery.ready===true,since:number(recovery.since),healthyScans:number(recovery.healthyScans),remainingMs:number(recovery.remainingMs)}:null,
+    reconciliation:{fundingUncertain:portfolio?portfolio.uncertain===true:null,lastHeartbeat:number(store.get('fleetHeartbeat')),note:'Saved paper records only. Recovery readiness is not live-trading readiness. Missing observations do not prove an exchange fill or stop execution.'},
+    recentRecordedExits:recentExits,
     observedAt:number(f?.time),stale:!f||!Number.isFinite(f.time)||now-f.time>120000||f.time>now,
     equity:number(f?.equity),allocationPercent:number(f?.allocation),
     capitalPlan:f?.allocationPlan?{mode:'adaptive',equity:number(f.allocationPlan.equity),cashReserve:number(f.allocationPlan.reserve),spendableCash:number(f.allocationPlan.available),plannedCashPerOpportunity:number(f.allocationPlan.perTrade),opportunities:f.allocationPlan.ids?.length??0}:null,
