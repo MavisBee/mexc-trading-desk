@@ -1,7 +1,7 @@
 import {parseKlines} from '../api/market';
 import type {Market,Observation} from './types';
 export const nativeAssets=new Set(['BTC','ETH','XRP','DOGE','LTC','ADA','AVAX','DOT','BCH']);
-const fixed=new Set(['/api/v3/exchangeInfo','/api/v3/ticker/24hr','/api/v3/depth','/api/v3/klines','/api/v1/contract/detail','/api/v1/contract/ticker']);
+const fixed=new Set(['/api/v3/exchangeInfo','/api/v3/ticker/24hr','/api/v3/depth','/api/v3/klines','/api/v1/contract/detail','/api/v1/contract/ticker','/api/v1/contract/funding_rate/history']);
 export class PublicData {
  constructor(private request:typeof fetch=fetch,private report?:(source:'mexc'|'dexscreener',endpoint:string,ok:boolean)=>void){}
  async mexc(path:string,params:Record<string,string>={}){

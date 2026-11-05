@@ -1,4 +1,5 @@
 import {EntryRecovery} from './fleet/recovery';
+import {recoverFlatFunding} from './fleet/funding-recovery';
 import {reviewTrade,recordReviewOutcome,approvalApplies} from './ai/trade-review';
 import {riskDay} from './risk/daily';
 import {allocationPlan} from './fleet/allocation';
@@ -54,6 +55,7 @@ export async function runFleet(once=process.argv.includes('--once')){
    try{
     if(Date.now()-lastPass>120000)recovery.fail(Date.now());
     store.put('fleetHeartbeat',Date.now());saveStatus('scanning',{message:'Three workers collecting public evidence. One shared paper ledger.'});
+    await recoverFlatFunding(store,portfolio,client);
     const marks=new Map<string,Observation>();const events:{kind:string;payload:Record<string,unknown>}[]=[];
     // Position monitoring takes priority over finding new entries.
     for(const p of portfolio.positions){try{marks.set(p.market.id,await observe(client,p.market,cat?.volumes[p.market.id]??0));}catch{events.push({kind:'fleet_monitor_blocked',payload:{symbol:p.market.symbol,reason:'No fresh position mark; new entries blocked'}});}}
