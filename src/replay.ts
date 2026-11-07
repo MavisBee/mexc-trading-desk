@@ -67,16 +67,16 @@ export function compareReplay(bars:Bar[],market:Market,seed:number,allocation:nu
 }
 export async function runReplay(store:Store,input:any,client=new PublicData()){
  const venue=input.venue,symbol=input.symbol,seed=Number(input.seed),allocation=Number(input.allocation),interval=Number(input.interval);
- if(!['spot','futures'].includes(venue)||typeof symbol!=='string'||!(venue==='spot'?/^[A-Z0-9]{2,20}USDT$/:/^[A-Z0-9]{2,20}_USDT$/).test(symbol)||![60000,900000].includes(interval)||!Number.isFinite(seed)||seed<1||seed>100000||!Number.isFinite(allocation)||allocation<.1||allocation>100)throw Error('Invalid replay request');
+ if(!['spot','futures'].includes(venue)||typeof symbol!=='string'||!(venue==='spot'?/^[A-Z0-9]{2,20}USDT$/:/^[A-Z0-9]{2,20}_USDT$/).test(symbol)||![60000,300000,900000].includes(interval)||!Number.isFinite(seed)||seed<1||seed>100000||!Number.isFinite(allocation)||allocation<.1||allocation>100)throw Error('Invalid replay request');
  const end=Math.floor(Date.now()/interval)*interval,begin=end-480*interval;
  let market:Market,bars:Bar[];
  if(venue==='spot'){
   const info=await client.mexc('/api/v3/exchangeInfo',{symbol});const m=info.symbols?.find((s:any)=>s.symbol===symbol);market=spotMarket(m);
-  const data=await client.mexc('/api/v3/klines',{symbol,interval:interval===60000?'1m':'15m',startTime:String(begin),endTime:String(end-1),limit:'500'});
+  const data=await client.mexc('/api/v3/klines',{symbol,interval:interval===60000?'1m':interval===300000?'5m':'15m',startTime:String(begin),endTime:String(end-1),limit:'500'});
   if(!Array.isArray(data))throw Error('Invalid candle response');bars=data.map((b:any)=>({time:Number(b[0]),open:Number(b[1]),high:Number(b[2]),low:Number(b[3]),close:Number(b[4])}));
  }else{
   const info=await client.mexc('/api/v1/contract/detail',{symbol});market=futuresMarket((Array.isArray(info)?info:[info]).find((s:any)=>s.symbol===symbol));
-  const data=await client.mexc('/api/v1/contract/kline/'+symbol,{interval:interval===60000?'Min1':'Min15',start:String(begin/1000),end:String((end-1)/1000|0)});
+  const data=await client.mexc('/api/v1/contract/kline/'+symbol,{interval:interval===60000?'Min1':interval===300000?'Min5':'Min15',start:String(begin/1000),end:String((end-1)/1000|0)});
   if(!Array.isArray(data.time))throw Error('Invalid candle response');bars=data.time.map((t:number,i:number)=>({time:t*1000,open:Number(data.open?.[i]),high:Number(data.high?.[i]),low:Number(data.low?.[i]),close:Number(data.close?.[i])}));
  }
  bars=bars.filter(b=>b.time>=begin&&b.time+interval<=end);validateBars(bars,interval);

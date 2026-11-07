@@ -10,7 +10,7 @@ export async function catalog(client:PublicData):Promise<Catalog>{
  return {time:Date.now(),spot:parse(spot.symbols,spotMarket),futures:parse(contracts,futuresMarket),volumes};
 }
 export async function scanMarkets(client:PublicData,c:Catalog,worker:'spot-scout'|'futures-scout',round:number):Promise<Candidate[]>{
- const pool=(worker==='spot-scout'?c.spot:c.futures).filter(m=>nativeAssets.has(m.base)&&(c.volumes[m.id]??0)>=1000000).sort((a,b)=>c.volumes[b.id]-c.volumes[a.id]);
+ const pool=(worker==='spot-scout'?c.spot:c.futures).filter(m=>(c.volumes[m.id]??0)>=1000000).sort((a,b)=>c.volumes[b.id]-c.volumes[a.id]);
  const selected=Array.from({length:Math.min(3,pool.length)},(_,i)=>pool[(round*3+i)%pool.length]);const results:Candidate[]=[];
  for(const market of selected){try{results.push(evaluate(worker,await observe(client,market,c.volumes[market.id])));}catch{results.push({worker,id:market.id,symbol:market.symbol,time:Date.now(),score:0,side:'long',eligible:false,reasons:['market_evidence_unavailable']});}}
  if(!selected.length)results.push({worker,id:worker+':empty',symbol:'No eligible market',time:Date.now(),score:0,side:'long',eligible:false,reasons:['no_verified_native_markets_above_1m_turnover']});return results;
@@ -36,7 +36,7 @@ export async function scanTokens(client:PublicData,c:Catalog,round:number):Promi
 }
 const opportunityAssets=new Set(['SHIB','PEPE','FLOKI','BABYDOGE','TURBO','MEME','LINK','UNI','AAVE','ATOM','NEAR','SUI','ARB','OP','INJ']);
 export async function scanOpportunities(client:PublicData,c:Catalog,round:number):Promise<Candidate[]>{
- const pool=[...c.spot,...c.futures].filter(m=>opportunityAssets.has(m.base)&&(c.volumes[m.id]??0)>=1000000).sort((a,b)=>c.volumes[b.id]-c.volumes[a.id]);const results:Candidate[]=[];
+ const pool=[...c.spot,...c.futures].filter(m=>!nativeAssets.has(m.base)&&(c.volumes[m.id]??0)>=1000000).sort((a,b)=>c.volumes[b.id]-c.volumes[a.id]);const results:Candidate[]=[];
  for(let i=0;i<Math.min(3,pool.length);i++){
   const market=pool[(round*3+i)%pool.length];try{
    const o=await observe(client,market,c.volumes[market.id]),candidate=evaluate('opportunity-scout',o);

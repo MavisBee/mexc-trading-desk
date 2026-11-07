@@ -1,3 +1,5 @@
+import {refreshLearning,learnedExit} from './learning';
+import {saveSettings} from './runtime-settings';
 import {EntryRecovery} from './fleet/recovery';
 import {recoverFlatFunding} from './fleet/funding-recovery';
 import {reviewTrade,recordReviewOutcome,approvalApplies} from './ai/trade-review';
@@ -24,6 +26,8 @@ export async function runFleet(once=process.argv.includes('--once')){
  try{
   const legacy=store.get<{equity:number;position?:unknown}>('paper');if(!store.get('fleetPortfolio')&&legacy?.position)throw Error('Close or review the legacy paper position before starting the fleet');
   let portfolio=store.get<FleetPortfolio>('fleetPortfolio')??newPortfolio(legacy?.equity??Number(process.env.PAPER_EQUITY_USDT??5));validatePortfolio(portfolio);
+  // User-requested trailing-only baseline for new entries. Preserve existing exits.
+  if(!store.get('trailingBaselineV1')){saveSettings({PAPER_TAKE_PROFIT_PERCENT:'0'});process.env.PAPER_TAKE_PROFIT_PERCENT='0';store.put('trailingBaselineV1',true);store.event('settings_updated',{reason:'New entries use trailing-only baseline; validated paper research may select a tested exit target. Existing positions retain their exits.'});}
   if(!portfolio.entryDays){portfolio.entryDays={};const rows=store.db.prepare("SELECT time FROM events WHERE kind='fleet_open'").all();for(const r of rows){const day=riskDay(new Date(String(r.time)));portfolio.entryDays[day]=(portfolio.entryDays[day]??0)+1;}if(rows.length<portfolio.entered.length)portfolio.entryDays[riskDay()]=Math.max(4,portfolio.entryDays[riskDay()]??0);store.put('fleetPortfolio',portfolio);}
   let round=store.get<number>('fleetRound')??0,cat:Catalog|undefined;let previousKeys=store.get<Record<string,string>>('fleetDecisionKeys')??{};
   let stats=store.get<Record<Worker,{evaluated:number;proposals:number;blocked:number}>>('fleetStats')??Object.fromEntries(workers.map(w=>[w,{evaluated:0,proposals:0,blocked:0}])) as Record<Worker,{evaluated:number;proposals:number;blocked:number}>;
@@ -56,6 +60,7 @@ export async function runFleet(once=process.argv.includes('--once')){
     if(Date.now()-lastPass>120000)recovery.fail(Date.now());
     store.put('fleetHeartbeat',Date.now());saveStatus('scanning',{message:'Three workers collecting public evidence. One shared paper ledger.'});
     await recoverFlatFunding(store,portfolio,client);
+    refreshLearning(store);
     const marks=new Map<string,Observation>();const events:{kind:string;payload:Record<string,unknown>}[]=[];
     // Position monitoring takes priority over finding new entries.
     for(const p of portfolio.positions){try{marks.set(p.market.id,await observe(client,p.market,cat?.volumes[p.market.id]??0));}catch{events.push({kind:'fleet_monitor_blocked',payload:{symbol:p.market.symbol,reason:'No fresh position mark; new entries blocked'}});}}
@@ -94,8 +99,9 @@ export async function runFleet(once=process.argv.includes('--once')){
       if(!recovery.view(Date.now()).ready)throw Error('Shared restart recovery: observe before entering');
       if(Date.now()-c.time>60000)throw Error('Candidate expired; wait for a new scan');
       if(!fullyMarked)throw Error('Shared portfolio valuation incomplete');
+      const exitPolicy=learnedExit(store,c.id,Number(process.env.PAPER_TAKE_PROFIT_PERCENT??24));
       // Preflight on an isolated copy avoids spending AI credit on an impossible order.
-      const initial=openProposal(structuredClone(portfolio),c,marks,plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),plan?plan.perTrade/(1+c.observation!.market.fee):process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,Date.now(),Number(process.env.PAPER_TAKE_PROFIT_PERCENT??24),adaptive?20:0);
+      const initial=openProposal(structuredClone(portfolio),c,marks,plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),plan?plan.perTrade/(1+c.observation!.market.fee):process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,Date.now(),exitPolicy.takeProfit,adaptive?20:0);
       const review=await monitorDuring(reviewTrade(store,c,portfolio,{equity:equity(portfolio,marks,Date.now()),budget:initial.budget}),monitor);aiReviewId=review.id;
       if(review.status!=='valid'||review.decision!=='take'){recordReviewOutcome(store,review.id,'AI '+review.decision+': '+review.reason);throw Error('Candidate AI review: '+review.decision+' · '+review.reason);}
       if(Date.now()>review.expires)throw Error('Candidate AI approval expired');
@@ -104,9 +110,9 @@ export async function runFleet(once=process.argv.includes('--once')){
       if(proposal.side!==c.side||o.candle!==c.observation!.candle)throw Error('Candidate direction or candle changed; wait for a new scan');
       if(!recovery.view(Date.now()).ready)throw Error('Shared recovery restarted during AI review');
       if(!approvalApplies(review,proposal))throw Error('Candidate AI approval expired or fresh evidence no longer qualifies');
-      const result=openProposal(portfolio,proposal,marks,plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),plan?plan.perTrade/(1+o.market.fee):process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,Date.now(),Number(process.env.PAPER_TAKE_PROFIT_PERCENT??24),adaptive?20:0);
+      const result=openProposal(portfolio,proposal,marks,plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),plan?plan.perTrade/(1+o.market.fee):process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,Date.now(),exitPolicy.takeProfit,adaptive?20:0);
       recordReviewOutcome(store,review.id,'paper_filled',result.position.id);
-      events.push({kind:'fleet_open',payload:{aiReviewId:review.id,worker:c.worker,symbol:o.market.symbol,venue:o.market.venue,side:proposal.side,score:proposal.score,...result.fill,reason:result.reason}});
+      events.push({kind:'fleet_open',payload:{exitPolicy,aiReviewId:review.id,worker:c.worker,symbol:o.market.symbol,venue:o.market.venue,side:proposal.side,score:proposal.score,...result.fill,reason:result.reason}});
       if(result.transfer)events.push({kind:'fleet_paper_transfer',payload:{amount:result.transfer,to:o.market.venue,reason:'Simulated own-wallet funding; no real transfer'}});
       c.score=proposal.score;c.time=proposal.time;c.observation=o;c.reasons=['paper_entry_filled'];
       persist(()=>{store.put('fleetPortfolio',portfolio);for(const e of events)store.event(e.kind,e.payload);});events.length=0;
@@ -120,7 +126,7 @@ export async function runFleet(once=process.argv.includes('--once')){
     round++;
     persist(()=>{
      store.put('fleetPortfolio',portfolio);store.put('fleetRound',round);store.put('fleetStats',stats);store.put('fleetDecisionKeys',previousKeys);
-     store.put('fleetView',{time:Date.now(),equity:value,portfolio,positions:positionViews,candidates,stats,round,allocation:plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),allocationPlan:plan??null,coverage:{spot:cat!.spot.filter(m=>['BTC','ETH','XRP','DOGE','LTC','ADA','AVAX','DOT','BCH'].includes(m.base)).length,futures:cat!.futures.length,dex:'Exact MEXC EVM address context for listed opportunity markets; Solana disabled'},assumptions:'Paper only. Metadata fee estimates, observed depth, 0.05% additional slippage, estimated funding. No latency/queue or full liquidation model.'});
+     store.put('fleetView',{time:Date.now(),equity:value,portfolio,positions:positionViews,candidates,stats,round,allocation:plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),allocationPlan:plan??null,coverage:{spot:cat!.spot.length,futures:cat!.futures.length,dex:'Exact MEXC EVM address context for listed opportunity markets; Solana disabled'},assumptions:'Paper only. Metadata fee estimates, observed depth, 0.05% additional slippage, estimated funding. No latency/queue or full liquidation model.'});
      if(value!==null)store.event('fleet_equity',{equity:value});for(const e of events)store.event(e.kind,e.payload);saveStatus(value===null?'valuation blocked':'waiting',{message:'Scan complete. Waiting for next cycle; real orders remain disabled.'});
     });
     console.log(JSON.stringify({round,equity:value,positions:portfolio.positions.length,candidates:candidates.length,live:false}));
