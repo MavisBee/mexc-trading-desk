@@ -1,5 +1,22 @@
 import {Store} from './storage';
 
+export function assessLeverage(reports:any[],now=Date.now()){
+ const groups=new Map<string,any[]>();
+ for(const r of reports){const time=Date.parse(r.time);if(r.market?.venue!=='futures'||!r.market.id||!r.leverageStudy||!Number.isFinite(time)||time>now||now-time>14*86400000||!Number.isFinite(r.from)||!Number.isFinite(r.to)||r.from>=r.to||r.to>now)continue;
+  const key=r.market.id+':'+r.interval;groups.set(key,[...(groups.get(key)??[]),r]);}
+ return [...groups].map(([key,rows])=>{
+  const windows:any[]=[];let end=-Infinity;for(const r of rows.sort((a,b)=>a.from-b.from)){if(r.from<=end)continue;windows.push(r);end=r.to;}
+  const recent=windows.slice(-10),last=recent.at(-1),leverage=last.leverageStudy.selectedLeverage,takeProfit=last.leverageStudy.takeProfit;
+  const results=recent.map(r=>r.leverageStudy.holdouts?.find((v:any)=>v.leverage===leverage)?.result);
+  const trades=results.reduce((sum,r)=>sum+(Number.isFinite(r?.tradeCount)?r.tradeCount:0),0);
+  const valid=recent.length>=3&&trades>=30&&Number.isInteger(leverage)&&leverage>=2&&leverage<=5&&[0,12,24].includes(takeProfit)&&recent.every((r,i)=>{
+   const study=r.leverageStudy,h=results[i],baseline=study.holdouts?.find((v:any)=>v.leverage===1)?.result;
+   return study.version==='paper-leverage-v1'&&study.fundingComplete===true&&study.selectedLeverage===leverage&&study.takeProfit===takeProfit&&h?.tradeCount>=5&&Number.isFinite(h.returnPercent)&&h.returnPercent>0&&Number.isFinite(baseline?.returnPercent)&&h.returnPercent>baseline.returnPercent&&Number.isFinite(h.maxDrawdown)&&h.maxDrawdown<=5&&h.ambiguousCandles===0&&Array.isArray(h.trades)&&h.trades.length===h.tradeCount&&h.trades.every((t:any)=>Number.isFinite(t.pnl)&&t.leverage===leverage&&t.reason!=='paper_margin_guard');
+  });
+  return {key,market:last.market.id,symbol:last.market.symbol,interval:last.interval,leverage,takeProfit,eligible:valid,windows:recent.length,trades,expires:Date.parse(last.time)+86400000,reportIds:recent.map(r=>r.id),reason:valid?'At least three independent funded holdouts outperform 1x; experimental paper only':'Needs three independent funded windows, 30 holdout trades, consistent leverage/exit selection, positive returns exceeding 1x, drawdown ≤5%, no ambiguous candles or margin-guard exits'};
+ });
+}
+
 /** Bounded, auditable strategy evaluation, not model retraining or permission to trade. */
 export function assessLearning(reports:any[],now=Date.now()){
  const groups=new Map<string,any[]>();
@@ -19,11 +36,11 @@ export function refreshLearning(store:Store,now=Date.now()){
  const previous=store.get<any>('learning');if(previous&&now-previous.time<300000)return previous;
  const exists=store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='replay_runs'").get();
  const reports=exists?store.db.prepare('SELECT report FROM replay_runs ORDER BY time DESC LIMIT 500').all().map(r=>JSON.parse(String(r.report))):[];
- const policies=assessLearning(reports,now);
+ const policies=assessLearning(reports,now),leveragePolicies=assessLeverage(reports,now);
  const rows=store.db.prepare("SELECT time,payload FROM events WHERE kind='fleet_close' ORDER BY id DESC LIMIT 500").all();
  const performance={recent:{trades:0,net:0},previous:{trades:0,net:0}},sessions:Record<string,{trades:number;net:number}>={};
  for(const r of rows){const age=now-Date.parse(String(r.time)),p=JSON.parse(String(r.payload));if(age<0||age>=14*86400000||!Number.isFinite(p.pnl))continue;const group=age<7*86400000?performance.recent:performance.previous;group.trades++;group.net+=p.pnl;const hour=new Date(Date.parse(String(r.time))+3600000).getUTCHours(),key=hour<6?'00–06':hour<12?'06–12':hour<18?'12–18':'18–24';const bucket=sessions[key]??={trades:0,net:0};bucket.trades++;bucket.net+=p.pnl;}
- const result={time:now,policies,performance,sessions,note:'Rolling research evaluation, not AI model retraining. Session results use exit time in Lagos and do not establish a predictive pattern. Closed-fill totals exclude separate funding corrections. Risk rules remain authoritative.'};
+ const result={time:now,policies,leveragePolicies,performance,sessions,note:'Rolling research evaluation, not AI model retraining. Session results use exit time in Lagos and do not establish a predictive pattern. Closed-fill totals exclude separate funding corrections. Risk rules remain authoritative.'};
  store.put('learning',result);return result;
 }
 export function learnedExit(store:Store,market:string,fallback:number,now=Date.now()){

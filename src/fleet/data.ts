@@ -29,7 +29,7 @@ export function futuresMarket(s:any):Market {
  if(s.quoteCoin!=='USDT'||s.settleCoin!=='USDT'||s.state!==0||s.apiAllowed!==true||number(s.minLeverage)>1||s.futureType!==1||!/^\w+_USDT$/.test(s.symbol))throw Error('Futures market not API-tradable at 1x');
  const size=number(s.contractSize),step=number(s.volUnit)*size,minQty=number(s.minVol)*size,maxQty=number(s.maxVol)*size,fee=number(s.takerFeeRate);
  if(size<=0||step<=0||minQty<=0||maxQty<minQty||fee<0||fee>.02)throw Error('Invalid futures limits');
- return {id:'futures:'+s.symbol,symbol:s.symbol,base:s.baseCoin,venue:'futures',step,minQty,maxQty,minNotional:0,fee,contractSize:size};
+ return {id:'futures:'+s.symbol,symbol:s.symbol,base:s.baseCoin,venue:'futures',step,minQty,maxQty,minNotional:0,fee,contractSize:size,maxLeverage:Number.isInteger(Number(s.maxLeverage))&&Number(s.maxLeverage)>=1?Math.min(5,Number(s.maxLeverage)):1,maintenanceMarginRate:Number.isFinite(Number(s.maintenanceMarginRate))&&Number(s.maintenanceMarginRate)>=0&&Number(s.maintenanceMarginRate)<.1?Number(s.maintenanceMarginRate):undefined};
 }
 export function spotCloses(rows:any,now:number){
  if(!Array.isArray(rows))throw Error('Invalid spot candles');

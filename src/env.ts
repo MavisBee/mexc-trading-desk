@@ -11,7 +11,7 @@ export const mexcEnv = {
   baseUrl: (process.env.MEXC_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/$/, ""),
   timeoutMs: Math.max(3000, parseInt(process.env.MEXC_TIMEOUT_MS ?? "15000", 10)),
   symbol: (process.env.MEXC_SYMBOL ?? "BTC_USDT").toUpperCase(),
-  leverage: Math.min(125, Math.max(1, parseInt(process.env.MEXC_LEVERAGE ?? "5", 10))),
+  leverage: Math.min(5, Math.max(1, parseInt(process.env.MEXC_LEVERAGE ?? "5", 10))),
   openType: parseInt(process.env.MEXC_OPEN_TYPE ?? "1", 10) as 1 | 2,
   userAgent: process.env.MEXC_USER_AGENT ?? "",
 } as const;

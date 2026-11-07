@@ -6,8 +6,8 @@ export function profitCalendar(store:Store){
  const days=new Map<string,any>();let previous:{time:number;equity:number}|undefined;
  for(const row of rows){const time=Date.parse(String(row.time));if(!Number.isFinite(time))continue;const day=new Date(time+3600000).toISOString().slice(0,10),p=JSON.parse(String(row.payload));
   const key=[p.venue,p.symbol,p.side].join(':');
-  if(row.kind==='fleet_open'&&typeof p.symbol==='string'&&Number.isFinite(p.qty))holdings.set(key,{symbol:p.symbol,venue:p.venue,side:p.side,qty:p.qty,entry:p.price,opened:time});
-  if(row.kind==='fleet_close'&&holdings.has(key)&&Number.isFinite(p.qty)){const h=holdings.get(key);h.qty-=p.qty;if(h.qty<=1e-10)holdings.delete(key);}
+  if(row.kind==='fleet_open'&&typeof p.symbol==='string'&&Number.isFinite(p.qty))holdings.set(key,{symbol:p.symbol,venue:p.venue,side:p.side,qty:p.qty,entry:p.price,leverage:p.leverage??1,margin:p.margin??p.notional??p.price*p.qty,opened:time});
+  if(row.kind==='fleet_close'&&holdings.has(key)&&Number.isFinite(p.qty)){const h=holdings.get(key);const ratio=Math.max(0,1-p.qty/h.qty);h.margin*=ratio;h.qty-=p.qty;if(h.qty<=1e-10)holdings.delete(key);}
   if(time<cutoff)continue;
   let d=days.get(day);if(!d){d={day,opening:null,closing:null,change:null,realized:0,fees:0,funding:0,entries:0,exits:0,samples:0,first:null,last:null,gaps:false,trades:[]};days.set(day,d);}
   d.holdings=[...holdings.values()].map(h=>({...h}));
