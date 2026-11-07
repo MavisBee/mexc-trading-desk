@@ -29,7 +29,7 @@ export function openProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Obser
  const day=riskDay(new Date(now));
  if(!s.entryDays){if(s.entered.length)throw Error('Shared daily entry history unavailable');s.entryDays={};}
  if(Object.values(s.entryDays).some(n=>!Number.isInteger(n)||n<0))throw Error('Shared daily entry history invalid');
- if((s.entryDays[day]??0)>=3)throw Error('Shared maximum of three entries per day reached');
+ if((s.entryDays[day]??0)>=4)throw Error('Shared maximum of four entries per day reached');
  const risk=riskCheck(s,marks,now);if(!risk.allowEntry)throw Error('Shared daily risk gate blocked');
  if(s.positions.some(p=>p.exitReason))throw Error('Shared exit pending; no new entries');
  if(s.positions.length>=3)throw Error('Three shared positions already open');

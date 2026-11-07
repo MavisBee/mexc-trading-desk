@@ -9,6 +9,7 @@ import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {Store} from './storage';
 import {loadSettings,saveSettings} from './runtime-settings';
 import {liveReadiness} from './readiness';
+import {publicView} from './public-view';
 import {deskView} from './desk-view';
 import {profitCalendar} from './calendar';
 import {ticketView} from './scenario-tickets';
@@ -64,7 +65,7 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
   const server=createServer(async(req,res)=>{
     const address=server.address();const actualPort=typeof address==='object'&&address?address.port:port;
     const origin=publicOrigin??'http://127.0.0.1:'+actualPort;
-    const json=(code:number,value:unknown)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(value));};
+    const json=(code:number,value:unknown)=>{res.writeHead(code,{'Content-Type':'application/json'});res.end(JSON.stringify(publicView(value)));};
     res.setHeader('Cache-Control','no-store');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Content-Type-Options','nosniff');res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'");
     res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=()');

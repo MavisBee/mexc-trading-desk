@@ -24,7 +24,7 @@ export async function runFleet(once=process.argv.includes('--once')){
  try{
   const legacy=store.get<{equity:number;position?:unknown}>('paper');if(!store.get('fleetPortfolio')&&legacy?.position)throw Error('Close or review the legacy paper position before starting the fleet');
   let portfolio=store.get<FleetPortfolio>('fleetPortfolio')??newPortfolio(legacy?.equity??Number(process.env.PAPER_EQUITY_USDT??5));validatePortfolio(portfolio);
-  if(!portfolio.entryDays){portfolio.entryDays={};const rows=store.db.prepare("SELECT time FROM events WHERE kind='fleet_open'").all();for(const r of rows){const day=riskDay(new Date(String(r.time)));portfolio.entryDays[day]=(portfolio.entryDays[day]??0)+1;}if(rows.length<portfolio.entered.length)portfolio.entryDays[riskDay()]=Math.max(3,portfolio.entryDays[riskDay()]??0);store.put('fleetPortfolio',portfolio);}
+  if(!portfolio.entryDays){portfolio.entryDays={};const rows=store.db.prepare("SELECT time FROM events WHERE kind='fleet_open'").all();for(const r of rows){const day=riskDay(new Date(String(r.time)));portfolio.entryDays[day]=(portfolio.entryDays[day]??0)+1;}if(rows.length<portfolio.entered.length)portfolio.entryDays[riskDay()]=Math.max(4,portfolio.entryDays[riskDay()]??0);store.put('fleetPortfolio',portfolio);}
   let round=store.get<number>('fleetRound')??0,cat:Catalog|undefined;let previousKeys=store.get<Record<string,string>>('fleetDecisionKeys')??{};
   let stats=store.get<Record<Worker,{evaluated:number;proposals:number;blocked:number}>>('fleetStats')??Object.fromEntries(workers.map(w=>[w,{evaluated:0,proposals:0,blocked:0}])) as Record<Worker,{evaluated:number;proposals:number;blocked:number}>;
   for(const worker of workers)stats[worker]??={evaluated:0,proposals:0,blocked:0};

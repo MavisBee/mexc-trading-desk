@@ -5,7 +5,7 @@ import type {FleetPortfolio} from './portfolio';
 export function allocationPlan(portfolio:FleetPortfolio,candidates:Candidate[],equity:number,now=Date.now()){
  if(!Number.isFinite(equity)||equity<=0)throw Error('Shared portfolio valuation incomplete');
  const reserve=equity*.2,available=Math.max(0,portfolio.wallets.spot+portfolio.wallets.futures-reserve);
- const dailyRemaining=Math.max(0,3-(portfolio.entryDays?.[riskDay(new Date(now))]??0));
+ const dailyRemaining=Math.max(0,4-(portfolio.entryDays?.[riskDay(new Date(now))]??0));
  const occupied=new Set(portfolio.positions.map(p=>p.market.base)),chosen:Candidate[]=[];
  for(const c of [...candidates].sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id))){const base=c.observation?.market.base;if(!c.eligible||!base||occupied.has(base)||chosen.length>=Math.min(dailyRemaining,3-portfolio.positions.length))continue;occupied.add(base);chosen.push(c);}
  const perTrade=chosen.length?available/chosen.length:0;
