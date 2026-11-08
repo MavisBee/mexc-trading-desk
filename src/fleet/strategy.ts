@@ -1,6 +1,8 @@
+import {marketCondition} from './conditions';
 import type {Candidate,Observation,Worker} from './types';
 export function evaluate(worker:Worker,o:Observation,now=Date.now()):Candidate {
- const reasons:string[]=[];const mean=(n:number)=>o.closes.slice(-n).reduce((a,b)=>a+b,0)/n;
+ const condition=marketCondition(o);
+ const reasons:string[]=[];if(condition.name==='high-volatility'||condition.name==='unknown')reasons.push('market_condition_'+condition.name);const mean=(n:number)=>o.closes.slice(-n).reduce((a,b)=>a+b,0)/n;
  if(now-o.time>60000||o.time>now||o.closes.length<21||o.closes.some(x=>!Number.isFinite(x)||x<=0)||now-o.candle>1800000||o.candle+900000>now)reasons.push('stale_or_invalid_evidence');
  const fast=mean(9),slow=mean(21),momentum=o.closes.at(-1)!/o.closes.at(-5)!-1,trend=fast/slow-1;
  const spread=(o.asks[0][0]-o.bids[0][0])/o.price;
@@ -12,7 +14,7 @@ export function evaluate(worker:Worker,o:Observation,now=Date.now()):Candidate {
  if(o.market.venue==='futures'&&(!o.funding||Math.abs(o.funding.rate)>.001))reasons.push('funding_unavailable_or_above_0.1_percent');
  const score=Math.round(Math.min(40,Math.max(0,trend*direction)*4000)+Math.min(30,Math.max(0,momentum*direction)*1500)+(spread>=0&&spread<=.003?20*(1-spread/.003):0)+(o.volume24>=1000000?10:0));
  if(!Number.isFinite(score)||score<70)reasons.push('score_below_70');
- return {worker,id:o.market.id,symbol:o.market.symbol,time:o.time,score:Number.isFinite(score)?score:0,side,eligible:reasons.length===0,reasons,observation:o,evidence:{fastAverage:fast,slowAverage:slow,momentum,spread,volume24:o.volume24,candle:o.candle,scoreFormula:'trend 40 + momentum 30 + spread 20 + turnover 10; deterministic, not a probability'}};
+ return {worker,id:o.market.id,symbol:o.market.symbol,time:o.time,score:Number.isFinite(score)?score:0,side,eligible:reasons.length===0,reasons,observation:o,evidence:{condition:condition.name,volatility:condition.volatility,fastAverage:fast,slowAverage:slow,momentum,spread,volume24:o.volume24,candle:o.candle,scoreFormula:'trend 40 + momentum 30 + spread 20 + turnover 10; deterministic, not a probability'}};
 }
 export function screenToken(pair:any,address:string,now=Date.now()) {
  const reasons:string[]=[];const required=[pair?.pairCreatedAt,pair?.marketCap,pair?.liquidity?.usd,pair?.volume?.h1,pair?.priceChange?.h1,pair?.txns?.h1?.buys,pair?.txns?.h1?.sells];

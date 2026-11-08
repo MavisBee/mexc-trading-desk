@@ -5,7 +5,7 @@ const fixed=new Set(['/api/v3/exchangeInfo','/api/v3/ticker/24hr','/api/v3/depth
 export class PublicData {
  constructor(private request:typeof fetch=fetch,private report?:(source:'mexc'|'dexscreener',endpoint:string,ok:boolean)=>void){}
  async mexc(path:string,params:Record<string,string>={}){
-  if(!fixed.has(path)&&!/^\/api\/v1\/contract\/(depth|kline|funding_rate)\/[A-Z0-9]+_USDT$/.test(path))throw Error('Public endpoint not allowed');
+  if(!fixed.has(path)&&!/^\/api\/v1\/contract\/(depth|kline|kline\/fair_price|fair_price|funding_rate)\/[A-Z0-9]+_USDT$/.test(path))throw Error('Public endpoint not allowed');
   const url=new URL(path,'https://api.mexc.com');url.search=new URLSearchParams(params).toString();
   let data:any;const key=path+(params.symbol?':'+params.symbol:'');
   try{const r=await this.request(url,{method:'GET',redirect:'error',signal:AbortSignal.timeout(12000)});if(!r.ok)throw Error('Market service HTTP '+r.status);
@@ -29,7 +29,7 @@ export function futuresMarket(s:any):Market {
  if(s.quoteCoin!=='USDT'||s.settleCoin!=='USDT'||s.state!==0||s.apiAllowed!==true||number(s.minLeverage)>1||s.futureType!==1||!/^\w+_USDT$/.test(s.symbol))throw Error('Futures market not API-tradable at 1x');
  const size=number(s.contractSize),step=number(s.volUnit)*size,minQty=number(s.minVol)*size,maxQty=number(s.maxVol)*size,fee=number(s.takerFeeRate);
  if(size<=0||step<=0||minQty<=0||maxQty<minQty||fee<0||fee>.02)throw Error('Invalid futures limits');
- return {id:'futures:'+s.symbol,symbol:s.symbol,base:s.baseCoin,venue:'futures',step,minQty,maxQty,minNotional:0,fee,contractSize:size,maxLeverage:Number.isInteger(Number(s.maxLeverage))&&Number(s.maxLeverage)>=1?Math.min(5,Number(s.maxLeverage)):1,maintenanceMarginRate:Number.isFinite(Number(s.maintenanceMarginRate))&&Number(s.maintenanceMarginRate)>=0&&Number(s.maintenanceMarginRate)<.1?Number(s.maintenanceMarginRate):undefined};
+ return {id:'futures:'+s.symbol,symbol:s.symbol,base:s.baseCoin,venue:'futures',step,minQty,maxQty,minNotional:0,fee,contractSize:size,maxLeverage:Number.isInteger(Number(s.maxLeverage))&&Number(s.maxLeverage)>=1?Math.min(5,Number(s.maxLeverage)):1,riskTiers:Array.isArray(s.riskLimitCustom)?s.riskLimitCustom.map((t:any)=>({maxQty:Number(t.maxVol)*size,mmr:Number(t.mmr),maxLeverage:Number(t.maxLeverage)})).filter((t:any)=>Number.isFinite(t.maxQty)&&t.maxQty>0&&Number.isFinite(t.mmr)&&t.mmr>=0&&t.mmr<1&&Number.isInteger(t.maxLeverage)&&t.maxLeverage>=1).sort((a:any,b:any)=>a.maxQty-b.maxQty):undefined,maintenanceMarginRate:Number.isFinite(Number(s.maintenanceMarginRate))&&Number(s.maintenanceMarginRate)>=0&&Number(s.maintenanceMarginRate)<.1?Number(s.maintenanceMarginRate):undefined};
 }
 export function spotCloses(rows:any,now:number){
  if(!Array.isArray(rows))throw Error('Invalid spot candles');
@@ -43,12 +43,12 @@ export function bookLevels(data:any,factor:number,descending:boolean):[number,nu
  if(levels.some(([p,q],i)=>p<=0||q<=0||i>0&&(descending?p>=levels[i-1][0]:p<=levels[i-1][0])))throw Error('Invalid order book');return levels;
 }
 export async function observe(client:PublicData,m:Market,volume24=0):Promise<Observation>{
- const start=Date.now();let book:any,bars:any,funding:any;
+ const start=Date.now();let book:any,bars:any,funding:any,mark:any;
  if(m.venue==='spot'){
   [book,bars]=await Promise.all([client.mexc('/api/v3/depth',{symbol:m.symbol,limit:'20'}),client.mexc('/api/v3/klines',{symbol:m.symbol,interval:'15m',limit:'60'})]);
   bars=spotCloses(bars,Date.now());
  }else{
-  [book,bars,funding]=await Promise.all([client.mexc('/api/v1/contract/depth/'+m.symbol,{limit:'20'}),client.mexc('/api/v1/contract/kline/'+m.symbol,{interval:'Min15',start:String(Math.floor(start/1000)-900*62),end:String(Math.floor(start/1000))}),client.mexc('/api/v1/contract/funding_rate/'+m.symbol)]);
+  [book,bars,funding,mark]=await Promise.all([client.mexc('/api/v1/contract/depth/'+m.symbol,{limit:'20'}),client.mexc('/api/v1/contract/kline/'+m.symbol,{interval:'Min15',start:String(Math.floor(start/1000)-900*62),end:String(Math.floor(start/1000))}),client.mexc('/api/v1/contract/funding_rate/'+m.symbol),client.mexc('/api/v1/contract/fair_price/'+m.symbol).catch(()=>undefined)]);
   if(Math.abs(Date.now()-number(book.timestamp))>60000)throw Error('Stale futures book');
   const parsed=parseKlines(bars);if(parsed.length<21||Date.now()/1000-parsed.at(-1)!.time>1800||parsed.slice(-21).some((b,i,a)=>i>0&&b.time-a[i-1].time!==900))throw Error('Stale or discontinuous futures candles');
   bars={closes:parsed.map(b=>b.close),candle:parsed.at(-1)!.time*1000};
@@ -56,5 +56,7 @@ export async function observe(client:PublicData,m:Market,volume24=0):Promise<Obs
  }
  if(Date.now()-start>30000)throw Error('Observation took too long');
  const bids=bookLevels(book.bids,m.contractSize,true),asks=bookLevels(book.asks,m.contractSize,false);if(bids[0][0]>=asks[0][0])throw Error('Crossed order book');
- return {market:m,time:start,price:(bids[0][0]+asks[0][0])/2,bids,asks,...bars,volume24,funding:funding?{rate:number(funding.fundingRate),next:number(funding.nextSettleTime),cycle:number(funding.collectCycle)*3600000}:undefined};
+ const markValid=mark?.symbol===m.symbol&&Number.isFinite(Number(mark.fairPrice))&&Number(mark.fairPrice)>0&&Number.isFinite(Number(mark.timestamp))&&Math.abs(Date.now()-Number(mark.timestamp))<=30000;
+ return {market:m,time:start,fairPrice:markValid?Number(mark.fairPrice):undefined,markTime:markValid?Number(mark.timestamp):undefined,source:'REST',price:(bids[0][0]+asks[0][0])/2,bids,asks,...bars,volume24,funding:funding?{rate:number(funding.fundingRate),next:number(funding.nextSettleTime),cycle:number(funding.collectCycle)*3600000}:undefined};
 }
+

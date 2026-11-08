@@ -5,7 +5,7 @@ import type {Candidate} from '../fleet/types';
 import type {FleetPortfolio} from '../fleet/portfolio';
 export const evidenceFields=['fastAverage','slowAverage','momentum','spread','volume24','candle'] as const;
 const reasons=['trend_supports_entry','insufficient_confirmation','costs_or_liquidity','capital_preservation','conflicting_evidence'] as const;
-export interface Review {id:string;time:number;expires:number;candidate:string;side:string;decision:'take'|'wait'|'reject';reason:string;evidence:string[];status:'valid'|'blocked';input:unknown;model?:string;}
+export interface Review {id:string;time:number;expires:number;candidate:string;side:string;decision:'take'|'wait'|'reject';reason:string;evidence:string[];status:'valid'|'blocked';input:unknown;model?:string;tokens?:number;}
 export function approvalApplies(r:Review,c:Candidate,now=Date.now()){return r.status==='valid'&&r.decision==='take'&&r.candidate===c.id&&r.side===c.side&&c.eligible&&now>=r.time&&now<=r.expires&&now>=c.time&&now-c.time<=60000;}
 export function validateReview(value:any,id:string){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='decision,evidence,reason,requestId'||value.requestId!==id||!['take','wait','reject'].includes(value.decision)||!reasons.includes(value.reason)||!Array.isArray(value.evidence)||value.evidence.length<1||value.evidence.length>6||new Set(value.evidence).size!==value.evidence.length||value.evidence.some((x:any)=>!evidenceFields.includes(x)))throw Error('Invalid AI response');
@@ -28,7 +28,8 @@ export async function reviewTrade(s:Store,c:Candidate,p:FleetPortfolio,capital:{
   const data=await response.json() as any,value=validateReview(JSON.parse(data.choices?.[0]?.message?.content),id);
   if(Date.now()>base.expires)return block('AI review expired; no new entry');
   s.put('deepseekStatus',{time:Date.now(),ok:true,model:typeof data.model==='string'?data.model.slice(0,80):'unknown',test:'Structured paper trade review'});
-  return save(s,{...base,...value,status:'valid',model:typeof data.model==='string'?data.model.slice(0,80):undefined});
+  const tokens=Number(data.usage?.total_tokens);
+  return save(s,{...base,...value,status:'valid',tokens:Number.isFinite(tokens)&&tokens>=0?tokens:undefined,model:typeof data.model==='string'?data.model.slice(0,80):undefined});
  }catch(e){return block(e instanceof SyntaxError?'Invalid AI JSON; no new entry':e instanceof Error&&e.message==='Invalid AI response'?'AI response schema rejected; no new entry':'AI timeout or network failure; no new entry');}
 }
 export function recordReviewOutcome(s:Store,id:string,outcome:string,positionId?:string){

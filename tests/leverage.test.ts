@@ -10,7 +10,7 @@ import {newPortfolio,openProposal,closePosition,equity,validatePortfolio,exitSig
 import {compareReplay,fundingCoverage,type Bar} from '../src/replay';
 import type {Observation,Candidate} from '../src/fleet/types';
 const now=Date.parse('2026-11-07T10:00:00Z');
-function observation(price=100):Observation{return {market:{id:'futures:AAA_USDT',symbol:'AAA_USDT',base:'AAA',venue:'futures',step:.001,minQty:.001,maxQty:10000,minNotional:0,fee:.001,contractSize:1,maxLeverage:5},time:now,price,bids:[[price,1000]],asks:[[price+.01,1000]],closes:Array(30).fill(price),candle:now-900000,volume24:1e7,funding:{rate:.0001,next:now+1000,cycle:28800000}};}
+function observation(price=100):Observation{return {market:{id:'futures:AAA_USDT',symbol:'AAA_USDT',base:'AAA',venue:'futures',step:.001,minQty:.001,maxQty:10000,minNotional:0,fee:.001,contractSize:1,maxLeverage:5},time:now,price,fairPrice:price,markTime:now,bids:[[price,1000]],asks:[[price+.01,1000]],closes:Array(30).fill(price),candle:now-900000,volume24:1e7,funding:{rate:.0001,next:now+1000,cycle:28800000}};}
 function candidate(o:Observation,side:'long'|'short'='long'):Candidate{return {worker:'futures-scout',id:o.market.id,symbol:o.market.symbol,time:now,score:80,side,eligible:true,reasons:[],observation:o};}
 test('1–5x long/short margin, costs, funding and final equity reconcile after restart',()=>{
  for(const leverage of [1,2,3,4,5])for(const side of ['long','short'] as const){
@@ -40,7 +40,7 @@ test('5x margin guard catches adverse gaps and normal stops tighten without chan
  assert.ok(marginGuard(pos)<pos.stop);exitSignal(pos,observation(120),false);const stop=pos.stop;exitSignal(pos,observation(115),false);assert.ok(pos.stop>=stop);assert.equal(pos.leverage,5);
  assert.equal(exitSignal(pos,observation(70),false),'paper_margin_guard');closePosition(p,pos,observation(70),'paper_margin_guard');assert.ok(equity(p,new Map(),now)<100);
 });
-function reports(){return [0,1,2].map(i=>({id:'r'+i,time:new Date(now-1000).toISOString(),from:now-(6-i*2)*3600000,to:now-(5-i*2)*3600000,interval:300000,market:{id:'futures:AAA_USDT',symbol:'AAA_USDT',venue:'futures'},leverageStudy:{version:'paper-leverage-v1',fundingComplete:true,selectedLeverage:2,takeProfit:0,holdouts:[{leverage:1,result:{returnPercent:1}},{leverage:2,result:{returnPercent:2,maxDrawdown:2,tradeCount:10,ambiguousCandles:0,trades:Array.from({length:10},()=>({pnl:.1,leverage:2,reason:'stop_or_trail'}))}}]}}));}
+function reports(){return [0,1,2].map(i=>({id:'r'+i,time:new Date(now-1000).toISOString(),from:now-(6-i*2)*3600000,to:now-(5-i*2)*3600000,interval:300000,market:{id:'futures:AAA_USDT',symbol:'AAA_USDT',venue:'futures'},leverageStudy:{version:'paper-leverage-v2',markPricesComplete:true,stresses:[{leverage:2,result:{returnPercent:1,maxDrawdown:3,trades:[]}}],fundingComplete:true,selectedLeverage:2,takeProfit:0,holdouts:[{leverage:1,result:{returnPercent:1}},{leverage:2,result:{returnPercent:2,maxDrawdown:2,tradeCount:10,ambiguousCandles:0,trades:Array.from({length:10},()=>({pnl:.1,leverage:2,reason:'stop_or_trail'}))}}]}}));}
 test('higher leverage requires three independent funded holdouts and matching exit policy; expiry falls back',()=>{
  assert.equal(assessLeverage(reports(),now)[0].eligible,true);
  const duplicate=[reports()[0],reports()[0],reports()[0]];assert.equal(assessLeverage(duplicate,now)[0].eligible,false);

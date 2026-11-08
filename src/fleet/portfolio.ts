@@ -1,3 +1,4 @@
+import {marketCondition,exposureCheck} from './conditions';
 import {validateLeverage,marginGuard} from './leverage';
 import {randomUUID} from 'node:crypto';
 import {assessAccountRisk,type AccountRiskState} from '../risk/account-wide';
@@ -36,6 +37,8 @@ export function openProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Obser
  if(s.positions.length>=3)throw Error('Three shared positions already open');
  if(s.positions.some(p=>p.market.base===o.market.base))throw Error('Same underlying already owned by another worker');
  const entryId=c.id+':'+o.candle;if(s.entered.includes(entryId))throw Error('Already entered on this candle');
+ if(c.evidence?.condition){const issue=exposureCheck(s,o,c.side,marks);if(issue)throw Error(issue);}
+ if(leverage>1&&(!Number.isFinite(o.fairPrice)||!o.markTime||now-o.markTime>30000||now<o.markTime))throw Error('Missing fresh futures mark price for leveraged entry');
  if(o.market.venue==='spot'&&c.side!=='long')throw Error('Spot cannot short');
  if(o.market.venue==='futures'&&(!o.funding||o.funding.next<=now))throw Error('Missing future funding schedule');
  if(!Number.isFinite(reservePercent)||reservePercent<0||reservePercent>100)throw Error('Invalid allocation reserve');
@@ -48,13 +51,15 @@ export function openProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Obser
  if(qty<o.market.minQty||qty<=0)throw Error('Exchange minimum exceeds shared entry budget');
  const fill=simulateFill(o,qty,c.side==='long');if(fill.qty<o.market.minQty||fill.notional<o.market.minNotional||fill.notional>budget+1e-8)throw Error('Exchange minimum or budget blocks fill');
  if(existingRisk+fill.notional*(.06+2*o.market.fee+.001)>risk.remaining)throw Error('Shared remaining daily allowance cannot cover planned stops and costs');
+ const tier=o.market.riskTiers?.find(t=>t.maxQty>=fill.qty);
+ if(leverage>1&&o.market.riskTiers?.length&&(!tier||tier.maxLeverage<leverage))throw Error('Invalid allocation: risk tier does not support exposure');
  const margin=fill.notional/leverage;
  const guard=marginGuard({entry:fill.price,qty:fill.qty,margin,side:c.side,funding:0,market:o.market});
  if(leverage>1&&Math.abs(guard/fill.price-1)<.09)throw Error('Invalid allocation: insufficient margin buffer beyond stop');
  const total=margin+fill.fee,venue=o.market.venue,other=venue==='spot'?'futures':'spot';let transfer=0;
  if(s.wallets[venue]<total){transfer=total-s.wallets[venue];if(transfer>s.wallets[other]+1e-8)throw Error('Insufficient shared cash');}
  if(transfer){s.wallets[other]-=transfer;s.wallets[venue]+=transfer;}s.wallets[venue]-=total;s.fees+=fill.fee;
- const position:Position={id:randomUUID(),worker:c.worker,market:o.market,side:c.side,qty:fill.qty,entry:fill.price,margin,leverage,stop:fill.price*(c.side==='long'?.94:1.06),peak:fill.price,opened:now,entryFee:fill.fee,funding:0,fundingNext:o.funding?.next,fundingRate:o.funding?.rate,fundingCycle:o.funding?.cycle};
+ const position:Position={id:randomUUID(),worker:c.worker,market:o.market,side:c.side,qty:fill.qty,entry:fill.price,margin,leverage,regime:marketCondition(o).name,strategyVersion:'fleet-evidence-v1:'+takeProfitPercent+':'+leverage,stop:fill.price*(c.side==='long'?.94:1.06),peak:fill.price,opened:now,entryFee:fill.fee,funding:0,fundingNext:o.funding?.next,fundingRate:o.funding?.rate,fundingCycle:o.funding?.cycle};
  if(takeProfitPercent>0)position.takeProfit=fill.price*(1+(c.side==='long'?1:-1)*takeProfitPercent/100);
  s.positions.push(position);s.entered.push(entryId);s.entryDays[day]=(s.entryDays[day]??0)+1;return {position,fill,transfer,reason:'Approved deterministic signal and shared risk checks',budget};
 }
@@ -69,7 +74,7 @@ export function updateFunding(s:FleetPortfolio,p:Position,o:Observation,now:numb
  p.fundingNext=o.funding.next;p.fundingRate=o.funding.rate;p.fundingCycle=o.funding.cycle;return charged;
 }
 export function exitSignal(p:Position,o:Observation,dailyLocked:boolean){
- if((p.leverage??1)>1){const guard=marginGuard(p);if(p.side==='long'?o.bids[0][0]<=guard:o.asks[0][0]>=guard)return 'paper_margin_guard';}
+ if((p.leverage??1)>1){const guard=marginGuard(p);const mark=Number.isFinite(o.fairPrice)&&o.markTime&&o.time-o.markTime<=30000?o.fairPrice!:undefined;if(p.side==='long'?Math.min(o.bids[0][0],mark??Infinity)<=guard:Math.max(o.asks[0][0],mark??-Infinity)>=guard)return 'paper_margin_guard';}
  if(dailyLocked)return 'shared_daily_loss_limit';if(p.exitReason)return p.exitReason;
  // Cost-aware break-even estimate, not a guaranteed net profit after gaps/future funding.
  const costs=p.entryFee/p.qty+Math.max(0,p.funding)/p.qty+p.entry*(p.market.fee+.001);
@@ -88,5 +93,5 @@ export function closePosition(s:FleetPortfolio,p:Position,o:Observation,reason:s
  s.fees+=fill.fee;s.realized+=pnl;if((p.leverage??1)>1&&s.wallets.futures<0)s.uncertain=true;
  if(fill.partial){p.partialPnl=(p.partialPnl??0)+pnl;p.qty-=fill.qty;p.margin*=1-ratio;p.entryFee-=entryFee;p.funding-=funding;p.exitReason=reason;}
  else{s.positions=s.positions.filter(x=>x.id!==p.id);s.closed++;if(pnl+(p.partialPnl??0)>0)s.wins++;}
- return {symbol:p.market.symbol,worker:p.worker,venue:p.market.venue,side:p.side,leverage,margin,entry,entryNotional:entry*fill.qty,reason,pnl,...fill};
+ return {positionId:p.id,positionPnl:fill.partial?undefined:pnl+(p.partialPnl??0),symbol:p.market.symbol,worker:p.worker,venue:p.market.venue,side:p.side,regime:p.regime,strategyVersion:p.strategyVersion,leverage,margin,entry,entryNotional:entry*fill.qty,reason,pnl,...fill};
 }

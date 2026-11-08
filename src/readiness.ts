@@ -1,5 +1,16 @@
+import type {Store} from './storage';
 interface Diagnostic {time?:string;permissions?:{safe?:boolean;ipRestricted?:boolean};portfolio?:{equityUsdt:number};}
-export function liveReadiness(d:Diagnostic|undefined,now=Date.now()) {
+export function liveReadiness(d:Diagnostic|undefined,now=Date.now(),store?:Store) {
+  const replay=store?.get<any>('engineReplay'),backup=store?.get<any>('verifiedBackup'),study=store?.get<any>('aiComparison');
+  const technical=[
+    {name:'Recorded portfolio-engine replay',passed:!!replay&&now>=replay.time&&now-replay.time<600000&&replay.passed>0&&replay.failed===0,evidence:replay?`${replay.passed} matching operations; ${replay.failed} mismatches`:'Awaiting recorded inputs'},
+    {name:'Private backup restore test',passed:backup?.status==='verified'&&now>=backup.time&&now-backup.time<26*3600000,evidence:backup?.note??'No verified restore'},
+    {name:'Recent scanner heartbeat',passed:!!store&&now>=(store.get<number>('fleetHeartbeat')??Infinity)&&now-(store.get<number>('fleetHeartbeat')??0)<180000,evidence:'A working web page alone is insufficient'},
+  ];
+  const strategy=[
+    {name:'Matched comparison sample',passed:!!study&&!study.incomplete&&study.rules.closed>=30&&study.ai.closed>=30,evidence:study?`Rules-only ${study.rules.closed}; AI-reviewed ${study.ai.closed} closed positions. 30 is a minimum sample gate, not statistical proof.`:'No matched forward study yet'},
+    {name:'Evidence of benefit after all costs',passed:false,evidence:'Verified API billing, independent forward periods and full liquidation-cost validation are still required'},
+  ];
   const checks=[
     {name:'Fresh verified account snapshot',passed:!!d?.time&&Number.isFinite(Date.parse(d.time))&&now-Date.parse(d.time)>=0&&now-Date.parse(d.time)<120000&&!!d.portfolio},
     {name:'Restricted API permissions and IP allowlist',passed:d?.permissions?.safe===true&&d.permissions.ipRestricted===true},
@@ -8,7 +19,7 @@ export function liveReadiness(d:Diagnostic|undefined,now=Date.now()) {
     {name:'Exchange protective exits and real fee/funding accounting',passed:false},
     {name:'Spot/futures selection and sustained end-to-end demo validation',passed:false},
   ];
-  return {ready:false,mode:'PAPER ONLY',checks,blockers:checks.filter(c=>!c.passed).map(c=>c.name),aiAuthority:'None: AI text cannot create orders or change limits'};
+  return {ready:false,mode:'PAPER ONLY',checks,technical,strategy,blockers:checks.filter(c=>!c.passed).map(c=>c.name),aiAuthority:'Advisory review only: AI text cannot create orders or change limits'};
 }
 export interface FundingInput {time:number;target:'SPOT'|'FUTURES';requiredUsdt:number;spotAvailable:number;futuresAvailable:number;reconciled:boolean;riskAllowsEntry:boolean;}
 export function fundingSuggestion(input:FundingInput,now=Date.now()) {

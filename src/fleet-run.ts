@@ -1,3 +1,7 @@
+import {audited,EvidencePersistenceError} from './research/audit';
+import {advanceComparison,compareDecision,comparisonMarkets} from './research/comparison';
+import {FuturesStream} from './fleet/stream';
+import {strategyPause} from './learning';
 import {chooseLeverage} from './fleet/leverage';
 import {refreshLearning,learnedExit} from './learning';
 import {saveSettings} from './runtime-settings';
@@ -16,14 +20,25 @@ import {installShutdownHandlers,isShuttingDown} from './signals';
 import {sleep} from './backoff';
 import {PublicData,observe} from './fleet/data';
 import {catalog,scanMarkets,scanOpportunities,type Catalog} from './fleet/scanners';
-import {newPortfolio,validatePortfolio,equity,riskCheck,openProposal,closePosition,exitSignal,updateFunding,fresh,type FleetPortfolio} from './fleet/portfolio';
+import {newPortfolio,validatePortfolio,equity,riskCheck as coreRisk,openProposal as coreOpen,closePosition as coreClose,exitSignal as coreExit,updateFunding as coreFunding,fresh,type FleetPortfolio} from './fleet/portfolio';
 import type {Candidate,Observation,Worker} from './fleet/types';
-import {evaluate} from './fleet/strategy';
+import {evaluate as coreEvaluate} from './fleet/strategy';
 import {recordConnection} from './connectivity';
 const workers:Worker[]=['spot-scout','futures-scout','opportunity-scout'];
 export async function runFleet(once=process.argv.includes('--once')){
  if(process.env.BOT_DRY_RUN==='false')throw Error('Three-worker fleet is paper-only');
  const release=acquireProcessLock('paper-bot');const store=new Store();const client=new PublicData(fetch,(source,path,ok)=>recordConnection(store,source,path,ok));
+ let persistenceFailed=false;
+ const record=<T>(fn:()=>T):T=>{try{return fn();}catch(e){if(e instanceof EvidencePersistenceError)persistenceFailed=true;throw e;}};
+ const openProposal=(...a:Parameters<typeof coreOpen>)=>record(()=>audited(store,'openProposal',...a));
+ const closePosition=(...a:Parameters<typeof coreClose>)=>record(()=>audited(store,'closePosition',...a));
+ const exitSignal=(...a:Parameters<typeof coreExit>)=>record(()=>audited(store,'exitSignal',...a));
+ const updateFunding=(...a:Parameters<typeof coreFunding>)=>record(()=>audited(store,'updateFunding',...a));
+ const riskCheck=(...a:Parameters<typeof coreRisk>)=>record(()=>audited(store,'riskCheck',...a));
+ const evaluate=(...a:Parameters<typeof coreEvaluate>)=>record(()=>audited(store,'evaluate',a[0],a[1],a[2]??Date.now()));
+ const quoteCache=new Map<string,Observation>();
+ const stream=new FuturesStream(value=>store.put('marketStream',value));
+ const fastObserve=async(m:Observation['market'],volume:number)=>{const old=quoteCache.get(m.id),live=old?stream.observation(old):undefined;if(live)return live;const o=await observe(client,m,volume);quoteCache.set(m.id,o);return o;};
  try{
   const legacy=store.get<{equity:number;position?:unknown}>('paper');if(!store.get('fleetPortfolio')&&legacy?.position)throw Error('Close or review the legacy paper position before starting the fleet');
   let portfolio=store.get<FleetPortfolio>('fleetPortfolio')??newPortfolio(legacy?.equity??Number(process.env.PAPER_EQUITY_USDT??5));validatePortfolio(portfolio);
@@ -34,26 +49,27 @@ export async function runFleet(once=process.argv.includes('--once')){
   let stats=store.get<Record<Worker,{evaluated:number;proposals:number;blocked:number}>>('fleetStats')??Object.fromEntries(workers.map(w=>[w,{evaluated:0,proposals:0,blocked:0}])) as Record<Worker,{evaluated:number;proposals:number;blocked:number}>;
   for(const worker of workers)stats[worker]??={evaluated:0,proposals:0,blocked:0};
   const saveStatus=(status:string,details:Record<string,unknown>={})=>store.put('fleetStatus',{status,time:Date.now(),round,workers,stats,...details});
-  let persistenceFailed=false;
   const recovery=new EntryRecovery(Date.now());let lastPass=Date.now();store.put('entryRecovery',recovery.view(Date.now()));
   let unavailable=store.get<{status:string}>('fleetStatus')?.status==='data unavailable';
   const previousHeartbeat=store.get<number>('fleetHeartbeat');
   if(previousHeartbeat&&Date.now()-previousHeartbeat>120000)store.event('monitoring_gap',{reason:'Worker was not observed during this interval. Cause unknown; no missing prices or fills reconstructed.',from:previousHeartbeat,to:Date.now(),durationMs:Date.now()-previousHeartbeat});
-  const persist=(fn:()=>void)=>{try{store.transaction(fn);}catch{persistenceFailed=true;throw Error('Fleet persistence failure');}};
+  const persist=(fn:()=>void)=>{if(persistenceFailed)throw Error('Fleet evidence persistence failure');try{store.transaction(fn);}catch{persistenceFailed=true;throw Error('Fleet persistence failure');}};
   const monitor=async()=>{
    if(isShuttingDown())return;
    const started=Date.now(),marks=new Map<string,Observation>(),events:{kind:string;payload:Record<string,unknown>}[]=[];
    try{advanceSelectedTickets(store,[]);}catch{persistenceFailed=true;throw Error('Research persistence failed');}
    const researchMarkets=selectedMarkets(store);
-   const markets=new Map([...portfolio.positions.map(p=>({market:p.market,volume24:cat?.volumes[p.market.id]??0})),...researchMarkets].map(p=>[p.market.id,p]));
-   const observations=await Promise.allSettled([...markets.values()].map(p=>observe(client,p.market,cat?.volumes[p.market.id]??p.volume24)));
+   const markets=new Map([...portfolio.positions.map(p=>({market:p.market,volume24:cat?.volumes[p.market.id]??0})),...researchMarkets,...comparisonMarkets(store)].map(p=>[p.market.id,p]));
+   const observations=await Promise.allSettled([...markets.values()].map(p=>fastObserve(p.market,cat?.volumes[p.market.id]??p.volume24)));
+   for(const id of quoteCache.keys())if(!markets.has(id))quoteCache.delete(id);
+   stream.watch([...markets.keys()].map(id=>quoteCache.get(id)).filter((o):o is Observation=>!!o));
    if(observations.some(r=>r.status==='rejected')){recovery.fail(Date.now());store.put('entryRecovery',recovery.view(Date.now()));}
    for(const r of observations)if(r.status==='fulfilled')marks.set(r.value.market.id,r.value);
-   try{advanceSelectedTickets(store,[...marks.values()]);recordResearchRuntime(store);store.put('selectedResearchMonitor',{time:Date.now(),requested:researchMarkets.length,valid:researchMarkets.filter(p=>marks.has(p.market.id)).length});}catch{persistenceFailed=true;throw Error('Research persistence failed');}
+   try{advanceComparison(store,marks);advanceSelectedTickets(store,[...marks.values()]);recordResearchRuntime(store);store.put('selectedResearchMonitor',{time:Date.now(),requested:researchMarkets.length,valid:researchMarkets.filter(p=>marks.has(p.market.id)).length});}catch{persistenceFailed=true;throw Error('Research persistence failed');}
    for(const p of portfolio.positions){const o=marks.get(p.market.id);if(fresh(o,Date.now())){const amount=updateFunding(portfolio,p,o,Date.now());if(amount)events.push({kind:'fleet_funding',payload:{symbol:p.market.symbol,amount,reason:'Estimated funding during protective check'}});}}
    if(portfolio.positions.every(p=>fresh(marks.get(p.market.id),Date.now())))riskCheck(portfolio,marks,Date.now());
    for(const p of [...portfolio.positions]){const o=marks.get(p.market.id);if(!fresh(o,Date.now()))continue;const oldStop=p.stop,reason=exitSignal(p,o,portfolio.risk?.locked===true);if(oldStop!==p.stop)events.push({kind:'fleet_stop_moved',payload:{symbol:p.market.symbol,oldStop,stop:p.stop,reason:'Protective check tightened stop'}});if(reason){try{events.push({kind:'fleet_close',payload:closePosition(portfolio,p,o,reason)});}catch{p.exitReason=reason;events.push({kind:'fleet_exit_blocked',payload:{symbol:p.market.symbol,reason:'Insufficient executable depth'}});}}}
-   persist(()=>{store.put('fleetPortfolio',portfolio);const view=store.get<any>('fleetView');if(view){let value:number|null=null;try{value=equity(portfolio,marks,Date.now());}catch{}store.put('fleetView',{...view,monitorTime:Date.now(),equity:value,portfolio,positions:portfolio.positions.map(p=>{const o=marks.get(p.market.id),valid=fresh(o,Date.now());return {...p,currentPrice:valid?o.price:null,unrealized:valid?(o.price-p.entry)*p.qty*(p.side==='long'?1:-1):null};})});}store.put('protectiveMonitor',{started,completed:Date.now(),targetMs:5000,positions:portfolio.positions.length,validQuotes:marks.size,failures:observations.filter(r=>r.status==='rejected').length});for(const e of events)store.event(e.kind,e.payload);});
+   persist(()=>{store.put('fleetPortfolio',portfolio);const view=store.get<any>('fleetView');if(view){let value:number|null=null;try{value=equity(portfolio,marks,Date.now());}catch{}store.put('fleetView',{...view,monitorTime:Date.now(),equity:value,portfolio,positions:portfolio.positions.map(p=>{const o=marks.get(p.market.id),valid=fresh(o,Date.now());return {...p,currentPrice:valid?o.price:null,unrealized:valid?(o.price-p.entry)*p.qty*(p.side==='long'?1:-1):null};})});}store.put('protectiveMonitor',{started,completed:Date.now(),targetMs:2000,positions:portfolio.positions.length,validQuotes:marks.size,failures:observations.filter(r=>r.status==='rejected').length});for(const e of events)store.event(e.kind,e.payload);});
   };
   await monitor();
   do{
@@ -100,17 +116,21 @@ export async function runFleet(once=process.argv.includes('--once')){
       if(!recovery.view(Date.now()).ready)throw Error('Shared restart recovery: observe before entering');
       if(Date.now()-c.time>60000)throw Error('Candidate expired; wait for a new scan');
       if(!fullyMarked)throw Error('Shared portfolio valuation incomplete');
+      const pause=strategyPause(store,c);if(pause)throw Error(pause);
       const exitPolicy=learnedExit(store,c.id,Number(process.env.PAPER_TAKE_PROFIT_PERCENT??24));
       // Preflight on an isolated copy avoids spending AI credit on an impossible order.
       const leveragePolicy=chooseLeverage(store,c.observation!.market,exitPolicy.takeProfit);
       const initial=openProposal(structuredClone(portfolio),c,marks,plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),plan?plan.perTrade/(1+c.observation!.market.fee):process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,Date.now(),exitPolicy.takeProfit,adaptive?20:0,leveragePolicy.leverage);
       const review=await monitorDuring(reviewTrade(store,c,portfolio,{equity:equity(portfolio,marks,Date.now()),budget:initial.position.margin+initial.fill.fee,leverage:leveragePolicy.leverage}),monitor);aiReviewId=review.id;
-      if(review.status!=='valid'||review.decision!=='take'){recordReviewOutcome(store,review.id,'AI '+review.decision+': '+review.reason);throw Error('Candidate AI review: '+review.decision+' · '+review.reason);}
+      if(review.status!=='valid'){recordReviewOutcome(store,review.id,'AI unavailable: '+review.reason);throw Error('Candidate AI review unavailable');}
       if(Date.now()>review.expires)throw Error('Candidate AI approval expired');
       // Refresh and rescore immediately before a simulated order, never execute stale scan quotes.
       const o=await observe(client,c.observation!.market,cat.volumes[c.observation!.market.id]??0);const proposal=evaluate(c.worker,o);marks.set(o.market.id,o);
       if(proposal.side!==c.side||o.candle!==c.observation!.candle)throw Error('Candidate direction or candle changed; wait for a new scan');
       if(!recovery.view(Date.now()).ready)throw Error('Shared recovery restarted during AI review');
+      if(Date.now()>review.expires)throw Error('Candidate AI approval expired after fresh observation');
+      compareDecision(store,proposal,review.decision,review.id,marks,{seed:equity(portfolio,marks,Date.now()),allocation:plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),cap:plan?plan.perTrade/(1+o.market.fee):process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,reserve:adaptive?20:0,takeProfit:exitPolicy.takeProfit,leverage:leveragePolicy.leverage,tokens:review.tokens});
+      if(review.decision!=='take'){recordReviewOutcome(store,review.id,'AI '+review.decision+': '+review.reason);throw Error('Candidate AI review: '+review.decision);}
       if(!approvalApplies(review,proposal))throw Error('Candidate AI approval expired or fresh evidence no longer qualifies');
       if(chooseLeverage(store,o.market,exitPolicy.takeProfit).leverage!==leveragePolicy.leverage)throw Error('Candidate leverage approval changed or expired');
       const result=openProposal(portfolio,proposal,marks,plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),plan?plan.perTrade/(1+o.market.fee):process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,Date.now(),exitPolicy.takeProfit,adaptive?20:0,leveragePolicy.leverage);
@@ -139,8 +159,8 @@ export async function runFleet(once=process.argv.includes('--once')){
     recovery.fail(Date.now());store.put('entryRecovery',recovery.view(Date.now()));
     saveStatus('data unavailable',{message:'Cycle stopped: market data could not be validated. Retrying without new entries.'});if(!unavailable)store.event('fleet_cycle_blocked',{reason:'Cycle data unavailable; no new entries until validated'});unavailable=true;if(once)throw Error('Fleet cycle failed');
    }
-   if(once||isShuttingDown())break;await monitorDuring(sleep(Math.max(60000,Number(process.env.BOT_POLL_INTERVAL_MS??60000))),monitor);
+   if(once||isShuttingDown())break;await monitorDuring(sleep(Math.max(60000,Number(process.env.BOT_POLL_INTERVAL_MS??60000))),monitor,2000);
   }while(!isShuttingDown());
- }finally{store.close();release();}
+ }finally{stream.close();store.close();release();}
 }
 if(require.main===module){installShutdownHandlers(()=>{});void runFleet().catch(()=>{console.error('Fleet stopped safely. Check the local Activity page.');process.exitCode=1;});}
