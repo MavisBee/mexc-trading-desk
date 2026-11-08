@@ -1,3 +1,5 @@
+import {SpotStream} from './fleet/spot-stream';
+import {recordBook} from './research/books';
 import {audited,EvidencePersistenceError} from './research/audit';
 import {advanceComparison,compareDecision,comparisonMarkets} from './research/comparison';
 import {FuturesStream} from './fleet/stream';
@@ -38,7 +40,8 @@ export async function runFleet(once=process.argv.includes('--once')){
  const evaluate=(...a:Parameters<typeof coreEvaluate>)=>record(()=>audited(store,'evaluate',a[0],a[1],a[2]??Date.now()));
  const quoteCache=new Map<string,Observation>();
  const stream=new FuturesStream(value=>store.put('marketStream',value));
- const fastObserve=async(m:Observation['market'],volume:number)=>{const old=quoteCache.get(m.id),live=old?stream.observation(old):undefined;if(live)return live;const o=await observe(client,m,volume);quoteCache.set(m.id,o);return o;};
+ const spotStream=new SpotStream(value=>store.put('spotMarketStream',value));
+ const fastObserve=async(m:Observation['market'],volume:number)=>{const old=quoteCache.get(m.id),live=old?(m.venue==='spot'?spotStream:stream).observation(old):undefined;if(live){recordBook(store,live);return live;}const o=await observe(client,m,volume);quoteCache.set(m.id,o);recordBook(store,o);return o;};
  try{
   const legacy=store.get<{equity:number;position?:unknown}>('paper');if(!store.get('fleetPortfolio')&&legacy?.position)throw Error('Close or review the legacy paper position before starting the fleet');
   let portfolio=store.get<FleetPortfolio>('fleetPortfolio')??newPortfolio(legacy?.equity??Number(process.env.PAPER_EQUITY_USDT??5));validatePortfolio(portfolio);
@@ -62,6 +65,7 @@ export async function runFleet(once=process.argv.includes('--once')){
    const markets=new Map([...portfolio.positions.map(p=>({market:p.market,volume24:cat?.volumes[p.market.id]??0})),...researchMarkets,...comparisonMarkets(store)].map(p=>[p.market.id,p]));
    const observations=await Promise.allSettled([...markets.values()].map(p=>fastObserve(p.market,cat?.volumes[p.market.id]??p.volume24)));
    for(const id of quoteCache.keys())if(!markets.has(id))quoteCache.delete(id);
+   spotStream.watch([...quoteCache.values()]);
    stream.watch([...markets.keys()].map(id=>quoteCache.get(id)).filter((o):o is Observation=>!!o));
    if(observations.some(r=>r.status==='rejected')){recovery.fail(Date.now());store.put('entryRecovery',recovery.view(Date.now()));}
    for(const r of observations)if(r.status==='fulfilled')marks.set(r.value.market.id,r.value);
@@ -161,6 +165,6 @@ export async function runFleet(once=process.argv.includes('--once')){
    }
    if(once||isShuttingDown())break;await monitorDuring(sleep(Math.max(60000,Number(process.env.BOT_POLL_INTERVAL_MS??60000))),monitor,2000);
   }while(!isShuttingDown());
- }finally{stream.close();store.close();release();}
+ }finally{spotStream.close();stream.close();store.close();release();}
 }
 if(require.main===module){installShutdownHandlers(()=>{});void runFleet().catch(()=>{console.error('Fleet stopped safely. Check the local Activity page.');process.exitCode=1;});}

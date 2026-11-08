@@ -22,7 +22,7 @@ export class FuturesStream {
    ws.onclose=()=>{if(this.ws===ws)this.disconnect();};ws.onerror=()=>{if(this.ws===ws)this.disconnect();};
   }catch{this.disconnect();}}
   if(this.ws?.readyState===1){try{this.ws.send(JSON.stringify({method:'ping'}));}catch{this.disconnect();}}
-  this.report({time:now,connected:this.ws?.readyState===1,watched:this.targets.size,freshBooks:[...this.books.values()].filter(b=>now-b.time<=5000).length,mode:'Futures full-depth snapshots; REST fallback. Spot uses REST.',note:'Reconnect clears every cached book; no delta reconstruction or synthetic fills.'});
+  this.report({time:now,connected:this.ws?.readyState===1,watched:this.targets.size,freshBooks:[...this.books.values()].filter(b=>now-b.time<=5000).length,mode:'Futures full-depth snapshots; REST fallback. Spot has an independent snapshot stream.',note:'Reconnect clears every cached book; no delta reconstruction or synthetic fills.'});
  }
  observation(previous:Observation,now=Date.now()):Observation|undefined{
   const b=this.books.get(previous.market.symbol);if(!b||now-b.time>5000||now<b.time||now-previous.time>30000||previous.time>now||previous.candle+900000>now||now-previous.candle>1800000||!previous.funding||previous.funding.next<=now)return;
