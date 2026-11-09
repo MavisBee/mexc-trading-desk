@@ -1,6 +1,7 @@
 import {Store} from './storage';
 import {runReplay} from './replay';
 export async function automaticReplay(store:Store,settings:Record<string,string>,run=runReplay,now=Date.now()){
+ if(store.get<any>('storageHealth')?.researchPaused)return;
  const previous=store.get<any>('automaticReplay');
  if(previous&&now-previous.attempt<(previous.status==='failed'?300000:3600000))return;
  const fleet=store.get<any>('fleetView'),index=previous?.next??0,venue=index%2?'futures':'spot';

@@ -64,7 +64,7 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
         if(action==='start'&&desired&&!closing){lastResult+=' · automatic restart in 30 seconds';retry=setTimeout(()=>{if(!closing&&desired&&!busy){try{launch('start');}catch{lastResult='Automatic restart failed; inspect local service';}}},30000);}
       }};
       proc.once('error',()=>finish('Task could not start'));
-      proc.once('exit',code=>finish(code===0?'Completed':code===null?'Stopped':'Task failed; check settings or data freshness'));
+      proc.once('exit',code=>finish(code===0?'Completed':code===null?'Stopped':(store.get<{reason:string}>('fleetFailure')?.reason??'Task failed; check settings or data freshness')));
     }catch{busy=false;child=undefined;throw Error('Task could not start');}
   }
   const server=createServer(async(req,res)=>{

@@ -173,4 +173,10 @@ export async function runFleet(once=process.argv.includes('--once')){
   }while(!isShuttingDown());
  }finally{spotStream.close();stream.close();store.close();release();}
 }
-if(require.main===module){installShutdownHandlers(()=>{});void runFleet().catch(()=>{console.error('Fleet stopped safely. Check the local Activity page.');process.exitCode=1;});}
+if(require.main===module){installShutdownHandlers(()=>{});void runFleet().catch(error=>{
+ const message=error instanceof Error?error.message:'';
+ const reason=message.includes('process is already running')?'Existing worker lock blocks startup':message.includes('process lock')?'Worker lock needs verification':message.includes('disk is full')?'Database or disk is full':message.includes('persistence')?'Ledger persistence failed':message.includes('legacy paper position')?'Legacy position needs review':message.includes('portfolio')?'Portfolio validation failed':'Worker startup or monitoring failed';
+ console.error('Fleet stopped safely: '+reason);
+ try{const diagnostic=new Store();try{diagnostic.put('fleetFailure',{time:Date.now(),reason});}finally{diagnostic.close();}}catch{}
+ process.exitCode=1;
+});}

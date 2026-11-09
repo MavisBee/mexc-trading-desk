@@ -1,3 +1,4 @@
+import {retainResearch} from './research/retention';
 import {storageHealth} from './storage-health';
 import {executionDrill} from './execution/drills';
 import {deliveryConfig,uploadBackup,sendOperationalAlert,pingMonitor} from './delivery';
@@ -40,10 +41,12 @@ export async function verifiedBackup(store:Store,dir='data',now=Date.now()){
   await uploadBackup(store,target,now);
   // Only bounded, application-owned snapshots inside this exact directory are eligible.
   const snapshots=readdirSync(parent,{withFileTypes:true}).filter(e=>e.isDirectory()&&!e.isSymbolicLink()&&/^snapshot-\d+$/.test(e.name)).map(e=>e.name).sort((a,b)=>Number(b.slice(9))-Number(a.slice(9)));
-  for(const name of snapshots.slice(3)){const path=resolve(parent,name);if(!path.startsWith(parent+'\\')&&!path.startsWith(parent+'/'))throw Error('Unsafe retention path');rmSync(path,{recursive:true});}
+  for(const name of snapshots.slice(2)){const path=resolve(parent,name);if(!path.startsWith(parent+'\\')&&!path.startsWith(parent+'/'))throw Error('Unsafe retention path');rmSync(path,{recursive:true});}
  }catch{store.put('verifiedBackup',{status:'failed',time:now,note:'Snapshot or restore validation failed. Do not assume a usable backup.'});}
 }
 export async function maintainOperations(store:Store,dir='data',now=Date.now()){
+ store.put('storageHealth',storageHealth(dir));
+ retainResearch(store,now);
  const drill=store.get<any>('executionDrill');if(!drill||now-drill.time>86400000)store.put('executionDrill',await executionDrill(now));
  const replay=store.get<any>('engineReplay');if(!replay||now-replay.time>=300000)await replayRecordedResponsive(store,now);
  const backup=store.get<any>('verifiedBackup');if(!backup||now-backup.time>=(backup.status==='verified'?86400000:3600000))await verifiedBackup(store,dir,now);

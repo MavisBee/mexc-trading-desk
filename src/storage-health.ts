@@ -12,11 +12,12 @@ export function backupHeadroom(freeBytes:number,databaseBytes:number,copies=2){
 }
 /** Read-only diagnostics: never deletes history, snapshots or credentials. */
 export function storageHealth(dir='data'){
- const root=resolve(dir),disk=statfsSync(root),freeBytes=disk.bavail*disk.bsize;
+ const root=resolve(dir),disk=statfsSync(root),filesystemFreeBytes=disk.bavail*disk.bsize;
+ const totalBytes=bytes(root),limitBytes=5_000_000_000,freeBytes=Math.max(0,Math.min(filesystemFreeBytes,limitBytes-totalBytes));
  const databaseBytes=bytes(join(root,'bot.sqlite'))+bytes(join(root,'bot.sqlite-wal'));
- return {time:Date.now(),freeBytes,databaseBytes,
+ return {time:Date.now(),freeBytes,databaseBytes,totalBytes,limitBytes,researchPaused:totalBytes>=4_000_000_000||freeBytes<256*MiB,
  verifiedBackupBytes:bytes(join(root,'verified-backups')),
  privateExportBytes:bytes(join(root,'private-exports')),
  ...backupHeadroom(freeBytes,databaseBytes),
- note:'Filesystem free space may differ from the hosting volume quota. No files removed.'};
+ note:'Uses the smaller of filesystem free space and a 5 GB application data budget. No files removed.'};
 }
