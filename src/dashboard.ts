@@ -1,3 +1,4 @@
+import {isStorageFull,storageRecoveryServer} from './storage-recovery';
 import {forwardEvidence} from './research/forward';
 import {capStudyView} from './research/cap-study';
 import {maintainOperations,operationalView} from './operations';
@@ -119,7 +120,7 @@ export function createDashboard(options:{port?:number;dir?:string;webDir?:string
   server.on('close',()=>{closing=true;if(replayTimer)clearInterval(replayTimer);if(retry)clearTimeout(retry);child?.kill();sessions.clear();if(!replayBusy)store.close();});
   return {server,port,bootstrap,dir,publicOrigin};
 }
-export function startDashboard(){const app=createDashboard();
+export function startDashboard(){let app:ReturnType<typeof createDashboard>;try{app=createDashboard();}catch(error){if(!isStorageFull(error))throw error;console.error('Storage full: scanners stopped; recovery console available.');return storageRecoveryServer(Number(process.env.PORT??4317),process.env.DESK_PUBLIC_ORIGIN?'0.0.0.0':'127.0.0.1');}
   app.server.once('error',(error:NodeJS.ErrnoException)=>{
     if(error.code==='EADDRINUSE'&&process.argv.includes('--open')){
       console.log('The desk is already running. Opening its local sign-in shortcut.');
