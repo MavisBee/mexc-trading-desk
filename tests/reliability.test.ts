@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Store} from '../src/storage';
-import {audited,replayRecorded,EvidencePersistenceError} from '../src/research/audit';
+import {audited,replayRecorded,replayRecordedResponsive,EvidencePersistenceError} from '../src/research/audit';
 import {newPortfolio} from '../src/fleet/portfolio';
 import {marketCondition,correlation,exposureCheck} from '../src/fleet/conditions';
 import {compareDecision,advanceComparison,comparisonView} from '../src/research/comparison';
@@ -70,5 +70,16 @@ test('recent condition losses impose a cooldown, and replay mismatches block new
   for(let i=0;i<5;i++)store.db.prepare('INSERT INTO events(time,kind,payload) VALUES(?,?,?)').run(new Date(time-i*1000).toISOString(),'fleet_close',JSON.stringify({regime:'trending',venue:'spot',strategyVersion:'v1',pnl:i===0?1:-1}));
   assert.match(strategyPause(store,c,time)!,/cooldown/);assert.equal(strategyPause(store,c,time+86400001),undefined);
   store.put('engineReplay',{failed:1});assert.match(strategyPause(store,c,time)!,/mismatch/);
+ }finally{store.close();}
+});
+
+test('responsive replay yields to requests and preserves verification results',async()=>{
+ const store=new Store(':memory:');try{
+ for(let i=0;i<25;i++)audited(store,'evaluate','spot-scout',observation(),time);
+ const expected=replayRecorded(store,time);let yielded=false;setImmediate(()=>{yielded=true;});
+ const actual=await replayRecordedResponsive(store,time);
+ assert.equal(yielded,true);assert.equal(actual.checked,expected.checked);assert.equal(actual.passed,expected.passed);assert.equal(actual.failed,0);
+ store.db.prepare("UPDATE engine_evidence SET expected='bad' WHERE id=1").run();
+ assert.equal((await replayRecordedResponsive(store,time)).failed,1);
  }finally{store.close();}
 });

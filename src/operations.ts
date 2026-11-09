@@ -7,7 +7,7 @@ import {join,resolve} from 'node:path';
 import {exportMemory} from './export-memory';
 import {Store} from './storage';
 import {validatePortfolio} from './fleet/portfolio';
-import {replayRecorded} from './research/audit';
+import {replayRecordedResponsive} from './research/audit';
 
 export function operationalView(store:Store,now=Date.now()){
  const heartbeat=store.get<number>('fleetHeartbeat'),desired=store.get<boolean>('fleetDesiredRunning'),monitor=store.get<any>('protectiveMonitor'),portfolio=store.get<any>('fleetPortfolio'),backup=store.get<any>('verifiedBackup'),ai=store.get<any>('deepseekStatus'),replay=store.get<any>('engineReplay');
@@ -45,7 +45,7 @@ export async function verifiedBackup(store:Store,dir='data',now=Date.now()){
 }
 export async function maintainOperations(store:Store,dir='data',now=Date.now()){
  const drill=store.get<any>('executionDrill');if(!drill||now-drill.time>86400000)store.put('executionDrill',await executionDrill(now));
- const replay=store.get<any>('engineReplay');if(!replay||now-replay.time>=300000)replayRecorded(store,now);
+ const replay=store.get<any>('engineReplay');if(!replay||now-replay.time>=300000)await replayRecordedResponsive(store,now);
  const backup=store.get<any>('verifiedBackup');if(!backup||now-backup.time>=(backup.status==='verified'?86400000:3600000))await verifiedBackup(store,dir,now);
  const current=store.get<any>('verifiedBackup'),remote=store.get<any>('remoteBackup');
  if(deliveryConfig().backup&&current?.status==='verified'&&(!remote||now-remote.time>=3600000&&remote.status!=='verified'||remote.status==='verified'&&remote.time<current.time))await uploadBackup(store,join(resolve(dir,'verified-backups'),'snapshot-'+current.time),now);

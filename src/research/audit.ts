@@ -41,3 +41,14 @@ export function replayRecorded(store:Store,now=Date.now()){
  const result={time:now,checked:rows.length,passed,failed,unsupported,failures:failures.slice(0,20),note:'Re-executes the actual portfolio engine against recorded books, funding and shared capital snapshots. Checks deterministic behavior, not profitability. Historical periods without snapshots cannot be reconstructed exactly. Last 2,500 operations retained.'};
  store.put('engineReplay',result);return result;
 }
+
+export async function replayRecordedResponsive(store:Store,now=Date.now()){
+ if(!store.db.prepare("SELECT name FROM sqlite_master WHERE name='engine_evidence'").get())return {time:now,checked:0,passed:0,failed:0,unsupported:0,note:'No exact input snapshots recorded yet.'};
+ let checked=0,cursor=Number.MAX_SAFE_INTEGER;
+ let passed=0,failed=0,unsupported=0;const failures:number[]=[];
+ while(checked<2500){const rows=store.db.prepare('SELECT * FROM engine_evidence WHERE id < ? ORDER BY id DESC LIMIT ?').all(cursor,Math.min(10,2500-checked));if(!rows.length)break;for(const row of rows){checked++;cursor=Number(row.id);if(row.version!==ENGINE_VERSION){unsupported++;continue;}
+  try{const actual=execute(String(row.operation) as Operation,decode(JSON.parse(String(row.input))));if(hash(actual)===row.expected)passed++;else{failed++;failures.push(Number(row.id));}}catch{failed++;failures.push(Number(row.id));}}
+ await new Promise<void>(resolve=>setImmediate(resolve));}
+ const result={time:now,checked,passed,failed,unsupported,failures:failures.slice(0,20),note:'Re-executes the actual portfolio engine against recorded books, funding and shared capital snapshots. Checks deterministic behavior, not profitability. Historical periods without snapshots cannot be reconstructed exactly. Last 2,500 operations retained.'};
+ store.put('engineReplay',result);return result;
+}
