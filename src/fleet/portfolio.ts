@@ -24,14 +24,16 @@ export function riskCheck(s:FleetPortfolio,marks:Map<string,Observation>,now:num
  // The isolated paper ledger has no external flows. Reset only when flat or continuously marked.
  if(s.risk&&riskDay(new Date(now))>s.risk.day&&!s.uncertain&&(s.positions.length===0||now-s.risk.lastSampleAt<=120000))s.risk=undefined;
  const result=assessAccountRisk(s.risk,{time:now,equity:value,complete:true,reconciled:!s.uncertain,permissionsSafe:true,flat:s.positions.length===0},[],now);s.risk=result.state;return result;}
-export function openProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation>,allocation:number,cap:number|undefined,now:number,takeProfitPercent=24,reservePercent=0,leverage=1){
+export function openProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation>,allocation:number,cap:number|undefined,now:number,takeProfitPercent=24,reservePercent=0,leverage=1){return openWithLimit(s,c,marks,allocation,cap,now,takeProfitPercent,reservePercent,leverage,4);}
+export function openResearchProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation>,allocation:number,cap:number|undefined,now:number,takeProfitPercent:number,reservePercent:number,leverage:number,dailyLimit:4|8){if(dailyLimit!==4&&dailyLimit!==8)throw Error('Invalid research cap');return openWithLimit(s,c,marks,allocation,cap,now,takeProfitPercent,reservePercent,leverage,dailyLimit);}
+function openWithLimit(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation>,allocation:number,cap:number|undefined,now:number,takeProfitPercent:number,reservePercent:number,leverage:number,dailyLimit:number){
  const o=c.observation;if(o)validateLeverage(o.market,leverage);if(!c.eligible||!fresh(o,now)||c.id!==o.market.id)throw Error('Candidate evidence not approved');
  if(!Number.isFinite(allocation)||allocation<=0||allocation>100||cap!==undefined&&(!Number.isFinite(cap)||cap<=0))throw Error('Invalid allocation');
  if(!Number.isFinite(takeProfitPercent)||takeProfitPercent<0||takeProfitPercent>90)throw Error('Invalid allocation: take profit must be 0–90 percent');
  const day=riskDay(new Date(now));
  if(!s.entryDays){if(s.entered.length)throw Error('Shared daily entry history unavailable');s.entryDays={};}
  if(Object.values(s.entryDays).some(n=>!Number.isInteger(n)||n<0))throw Error('Shared daily entry history invalid');
- if((s.entryDays[day]??0)>=4)throw Error('Shared maximum of four entries per day reached');
+ if((s.entryDays[day]??0)>=dailyLimit)throw Error(dailyLimit===4?'Shared maximum of four entries per day reached':'Research maximum of eight entries per day reached');
  const risk=riskCheck(s,marks,now);if(!risk.allowEntry)throw Error('Shared daily risk gate blocked');
  if(s.positions.some(p=>p.exitReason))throw Error('Shared exit pending; no new entries');
  if(s.positions.length>=3)throw Error('Three shared positions already open');

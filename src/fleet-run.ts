@@ -1,3 +1,4 @@
+import {advanceCapStudy,runCapStudy,capMarkets} from './research/cap-study';
 import {SpotStream} from './fleet/spot-stream';
 import {recordBook} from './research/books';
 import {audited,EvidencePersistenceError} from './research/audit';
@@ -62,14 +63,14 @@ export async function runFleet(once=process.argv.includes('--once')){
    const started=Date.now(),marks=new Map<string,Observation>(),events:{kind:string;payload:Record<string,unknown>}[]=[];
    try{advanceSelectedTickets(store,[]);}catch{persistenceFailed=true;throw Error('Research persistence failed');}
    const researchMarkets=selectedMarkets(store);
-   const markets=new Map([...portfolio.positions.map(p=>({market:p.market,volume24:cat?.volumes[p.market.id]??0})),...researchMarkets,...comparisonMarkets(store)].map(p=>[p.market.id,p]));
+   const markets=new Map([...portfolio.positions.map(p=>({market:p.market,volume24:cat?.volumes[p.market.id]??0})),...researchMarkets,...comparisonMarkets(store),...capMarkets(store)].map(p=>[p.market.id,p]));
    const observations=await Promise.allSettled([...markets.values()].map(p=>fastObserve(p.market,cat?.volumes[p.market.id]??p.volume24)));
    for(const id of quoteCache.keys())if(!markets.has(id))quoteCache.delete(id);
    spotStream.watch([...quoteCache.values()]);
    stream.watch([...markets.keys()].map(id=>quoteCache.get(id)).filter((o):o is Observation=>!!o));
    if(observations.some(r=>r.status==='rejected')){recovery.fail(Date.now());store.put('entryRecovery',recovery.view(Date.now()));}
    for(const r of observations)if(r.status==='fulfilled')marks.set(r.value.market.id,r.value);
-   try{advanceComparison(store,marks);advanceSelectedTickets(store,[...marks.values()]);recordResearchRuntime(store);store.put('selectedResearchMonitor',{time:Date.now(),requested:researchMarkets.length,valid:researchMarkets.filter(p=>marks.has(p.market.id)).length});}catch{persistenceFailed=true;throw Error('Research persistence failed');}
+   try{advanceCapStudy(store,marks);advanceComparison(store,marks);advanceSelectedTickets(store,[...marks.values()]);recordResearchRuntime(store);store.put('selectedResearchMonitor',{time:Date.now(),requested:researchMarkets.length,valid:researchMarkets.filter(p=>marks.has(p.market.id)).length});}catch{persistenceFailed=true;throw Error('Research persistence failed');}
    for(const p of portfolio.positions){const o=marks.get(p.market.id);if(fresh(o,Date.now())){const amount=updateFunding(portfolio,p,o,Date.now());if(amount)events.push({kind:'fleet_funding',payload:{symbol:p.market.symbol,amount,reason:'Estimated funding during protective check'}});}}
    if(portfolio.positions.every(p=>fresh(marks.get(p.market.id),Date.now())))riskCheck(portfolio,marks,Date.now());
    for(const p of [...portfolio.positions]){const o=marks.get(p.market.id);if(!fresh(o,Date.now()))continue;const oldStop=p.stop,reason=exitSignal(p,o,portfolio.risk?.locked===true);if(oldStop!==p.stop)events.push({kind:'fleet_stop_moved',payload:{symbol:p.market.symbol,oldStop,stop:p.stop,reason:'Protective check tightened stop'}});if(reason){try{events.push({kind:'fleet_close',payload:closePosition(portfolio,p,o,reason)});}catch{p.exitReason=reason;events.push({kind:'fleet_exit_blocked',payload:{symbol:p.market.symbol,reason:'Insufficient executable depth'}});}}}
@@ -110,6 +111,7 @@ export async function runFleet(once=process.argv.includes('--once')){
     for(const p of [...portfolio.positions]){const o=marks.get(p.market.id);if(!fresh(o,Date.now()))continue;const oldStop=p.stop;const reason=exitSignal(p,o,portfolio.risk?.locked===true);if(p.stop!==oldStop)events.push({kind:'fleet_stop_moved',payload:{symbol:p.market.symbol,reason:'Paper stop tightened; never loosened',oldStop,stop:p.stop}});if(reason){try{events.push({kind:'fleet_close',payload:closePosition(portfolio,p,o,reason)});}catch{p.exitReason=reason;events.push({kind:'fleet_exit_blocked',payload:{symbol:p.market.symbol,reason:'Exit depth unavailable; position remains open'}});}}}
     persist(()=>{store.put('fleetPortfolio',portfolio);for(const e of events)store.event(e.kind,e.payload);});events.length=0;
     const approved=candidates.filter(c=>c.eligible).sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));
+    const researchCandidates=structuredClone(approved);
     const adaptive=process.env.RISK_SIZING_MODE==='adaptive';
     const plan=adaptive&&fullyMarked?allocationPlan(portfolio,approved,equity(portfolio,marks,Date.now())):undefined;
     if(plan)store.put('allocationPlan',{...plan,time:Date.now()});
@@ -145,6 +147,7 @@ export async function runFleet(once=process.argv.includes('--once')){
       persist(()=>{store.put('fleetPortfolio',portfolio);for(const e of events)store.event(e.kind,e.payload);});events.length=0;
      }catch(e){if(persistenceFailed)throw e;if(aiReviewId)recordReviewOutcome(store,aiReviewId,'No fill: '+(e instanceof Error?e.message:'validation failed'));c.eligible=false;c.reasons.push(e instanceof Error&&/^(Shared|Candidate|Three|Same|Already|Spot|Missing|Exchange|Insufficient|Invalid allocation)/.test(e.message)?e.message:'fresh_execution_evidence_unavailable');}
     }
+    try{await monitorDuring(runCapStudy(store,researchCandidates,portfolio.seed,async c=>evaluate(c.worker,await observe(client,c.observation!.market,cat!.volumes[c.id]??0)),()=>recovery.view(Date.now()).ready),monitor);}catch{store.event('cap_study_error',{reason:'Research comparison did not complete; no real orders are possible.'});}
     for(const c of candidates){stats[c.worker].evaluated++;if(c.eligible)stats[c.worker].proposals++;else stats[c.worker].blocked++;const key=JSON.stringify([c.eligible,c.reasons,c.side]);if(previousKeys[c.id]!==key){events.push({kind:'fleet_decision',payload:{worker:c.worker,symbol:c.symbol,score:c.score,side:c.side,eligible:c.eligible,reasons:c.reasons,evidence:c.evidence??{},reason:c.reasons.join(' · ')}});previousKeys[c.id]=key;}}
     // Bound dedup state to the active sample; all underlying decisions remain journaled.
     if(Object.keys(previousKeys).length>1000)previousKeys=Object.fromEntries(candidates.map(c=>[c.id,previousKeys[c.id]]));
