@@ -1,3 +1,4 @@
+import {observeMarketChange} from './fleet/market-change';
 import {advanceCapStudy,runCapStudy,capMarkets} from './research/cap-study';
 import {SpotStream} from './fleet/spot-stream';
 import {recordBook} from './research/books';
@@ -42,7 +43,7 @@ export async function runFleet(once=process.argv.includes('--once')){
  const quoteCache=new Map<string,Observation>();
  const stream=new FuturesStream(value=>store.put('marketStream',value));
  const spotStream=new SpotStream(value=>store.put('spotMarketStream',value));
- const fastObserve=async(m:Observation['market'],volume:number)=>{const old=quoteCache.get(m.id),live=old?(m.venue==='spot'?spotStream:stream).observation(old):undefined;if(live){recordBook(store,live);return live;}const o=await observe(client,m,volume);quoteCache.set(m.id,o);recordBook(store,o);return o;};
+ const fastObserve=async(m:Observation['market'],volume:number)=>{const old=quoteCache.get(m.id),live=old?(m.venue==='spot'?spotStream:stream).observation(old):undefined;if(live){recordBook(store,live);observeMarketChange(store,[live]);return live;}const o=await observe(client,m,volume);quoteCache.set(m.id,o);recordBook(store,o);observeMarketChange(store,[o]);return o;};
  try{
   const legacy=store.get<{equity:number;position?:unknown}>('paper');if(!store.get('fleetPortfolio')&&legacy?.position)throw Error('Close or review the legacy paper position before starting the fleet');
   let portfolio=store.get<FleetPortfolio>('fleetPortfolio')??newPortfolio(legacy?.equity??Number(process.env.PAPER_EQUITY_USDT??5));validatePortfolio(portfolio);
@@ -110,6 +111,7 @@ export async function runFleet(once=process.argv.includes('--once')){
     // Check protective exits again after scouting before allocating any new exposure.
     for(const p of [...portfolio.positions]){const o=marks.get(p.market.id);if(!fresh(o,Date.now()))continue;const oldStop=p.stop;const reason=exitSignal(p,o,portfolio.risk?.locked===true);if(p.stop!==oldStop)events.push({kind:'fleet_stop_moved',payload:{symbol:p.market.symbol,reason:'Paper stop tightened; never loosened',oldStop,stop:p.stop}});if(reason){try{events.push({kind:'fleet_close',payload:closePosition(portfolio,p,o,reason)});}catch{p.exitReason=reason;events.push({kind:'fleet_exit_blocked',payload:{symbol:p.market.symbol,reason:'Exit depth unavailable; position remains open'}});}}}
     persist(()=>{store.put('fleetPortfolio',portfolio);for(const e of events)store.event(e.kind,e.payload);});events.length=0;
+    observeMarketChange(store,candidates.map(c=>c.observation).filter((o):o is Observation=>!!o));
     const approved=candidates.filter(c=>c.eligible).sort((a,b)=>b.score-a.score||a.id.localeCompare(b.id));
     const researchCandidates=structuredClone(approved);
     const adaptive=process.env.RISK_SIZING_MODE==='adaptive';
@@ -137,6 +139,7 @@ export async function runFleet(once=process.argv.includes('--once')){
       if(Date.now()>review.expires)throw Error('Candidate AI approval expired after fresh observation');
       compareDecision(store,proposal,review.decision,review.id,marks,{seed:equity(portfolio,marks,Date.now()),allocation:plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),cap:plan?plan.perTrade/(1+o.market.fee):process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,reserve:adaptive?20:0,takeProfit:exitPolicy.takeProfit,leverage:leveragePolicy.leverage,tokens:review.tokens});
       if(review.decision!=='take'){recordReviewOutcome(store,review.id,'AI '+review.decision+': '+review.reason);throw Error('Candidate AI review: '+review.decision);}
+      const freshPause=strategyPause(store,proposal);if(freshPause)throw Error(freshPause);
       if(!approvalApplies(review,proposal))throw Error('Candidate AI approval expired or fresh evidence no longer qualifies');
       if(chooseLeverage(store,o.market,exitPolicy.takeProfit).leverage!==leveragePolicy.leverage)throw Error('Candidate leverage approval changed or expired');
       const result=openProposal(portfolio,proposal,marks,plan?.allocationPercent??Number(process.env.RISK_RISK_PERCENT??1),plan?plan.perTrade/(1+o.market.fee):process.env.RISK_SIZING_MODE==='fixed'?Number(process.env.RISK_MAX_POSITION_USDT):undefined,Date.now(),exitPolicy.takeProfit,adaptive?20:0,leveragePolicy.leverage);

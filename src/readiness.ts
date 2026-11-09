@@ -3,19 +3,20 @@ interface Diagnostic {time?:string;permissions?:{safe?:boolean;ipRestricted?:boo
 export function liveReadiness(d:Diagnostic|undefined,now=Date.now(),store?:Store) {
   const replay=store?.get<any>('engineReplay'),backup=store?.get<any>('verifiedBackup'),study=store?.get<any>('aiComparison');
   const technical=[
+    {name:'Isolated execution failure drills',passed:store?.get<any>('executionDrill')?.passed===true&&now-(store?.get<any>('executionDrill')?.time??0)<26*3600000,evidence:'Simulation of lost responses, partial fills, duplicate fees and missing exchange protection; not live exchange acceptance'},
     {name:'Recorded portfolio-engine replay',passed:!!replay&&now>=replay.time&&now-replay.time<600000&&replay.passed>0&&replay.failed===0,evidence:replay?`${replay.passed} matching operations; ${replay.failed} mismatches`:'Awaiting recorded inputs'},
     {name:'Private backup restore test',passed:backup?.status==='verified'&&now>=backup.time&&now-backup.time<26*3600000,evidence:backup?.note??'No verified restore'},
     {name:'Recent scanner heartbeat',passed:!!store&&now>=(store.get<number>('fleetHeartbeat')??Infinity)&&now-(store.get<number>('fleetHeartbeat')??0)<180000,evidence:'A working web page alone is insufficient'},
   ];
   const strategy=[
     {name:'Matched comparison sample',passed:!!study&&!study.incomplete&&study.rules.closed>=30&&study.ai.closed>=30,evidence:study?`Rules-only ${study.rules.closed}; AI-reviewed ${study.ai.closed} closed positions. 30 is a minimum sample gate, not statistical proof.`:'No matched forward study yet'},
-    {name:'Evidence of benefit after all costs',passed:false,evidence:'Verified API billing, independent forward periods and full liquidation-cost validation are still required'},
+    {name:'Evidence of benefit after trading costs',passed:false,evidence:'Independent forward periods, actual exchange fee/funding reconciliation and liquidation-cost validation are still required. AI and hosting bills are outside trading P&L.'},
   ];
   const checks=[
     {name:'Fresh verified account snapshot',passed:!!d?.time&&Number.isFinite(Date.parse(d.time))&&now-Date.parse(d.time)>=0&&now-Date.parse(d.time)<120000&&!!d.portfolio},
     {name:'Restricted API permissions and IP allowlist',passed:d?.permissions?.safe===true&&d.permissions.ipRestricted===true},
     {name:'Complete portfolio, positions, orders and cash-flow reconciliation',passed:false},
-    {name:'Live execution with duplicate-order and unknown-outcome recovery',passed:false},
+    {name:'Live exchange acceptance of durable order recovery (simulation implemented)',passed:false},
     {name:'Exchange protective exits and real fee/funding accounting',passed:false},
     {name:'Spot/futures selection and sustained end-to-end demo validation',passed:false},
   ];

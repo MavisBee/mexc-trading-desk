@@ -22,3 +22,13 @@ test('matched branches start equally, fifth entry differs, monitoring gaps block
  advanceCapStudy(s,new Map(),start+180000);assert.match(capStudyView(s,start+180000).status,/Incomplete/);const before=JSON.stringify(s.get('capStudy'));applyCapCandidate(s,c,new Map(),start+180000);assert.equal(JSON.stringify(s.get('capStudy')),before);
  }finally{s.close();}
 });
+test('four-entry arm can nominate when eight-entry arm cannot; AI receives neither branch history',async()=>{
+ const s=new Store(':memory:');const now=Date.now();try{await runCapStudy(s,[],100,async c=>c,()=>true,now);const study=s.get<any>('capStudy'),day=new Date(now+3600000).toISOString().slice(0,10);study.eight.portfolio.entryDays={[day]:8};study.eight.portfolio.realized=-1;s.put('capStudy',study);
+ const c=candidate(0);c.time=now;c.observation!.time=now;c.observation!.candle=now-900001;let calls=0;
+ await runCapStudy(s,[c],100,async x=>x,()=>true,now,(async(_s:any,_c:any,p:any,capital:any)=>{calls++;assert.deepEqual(p.entryDays,{});assert.equal(p.realized,0);assert.equal(capital.scope,'cap-study');return {id:'review',time:now,expires:now+45000,candidate:c.id,side:c.side,decision:'take',status:'valid',reason:'trend_supports_entry',evidence:[],input:null};}) as any);
+ assert.equal(calls,1);assert.equal(s.get<any>('capStudy').four.portfolio.positions.length,1);assert.equal(s.get<any>('capStudy').eight.portfolio.positions.length,0);
+ }finally{s.close();}
+});
+test('failed comparison journal write rolls back branch fills together',async()=>{
+ const s=new Store(':memory:');try{await runCapStudy(s,[],100,async c=>c,()=>true,start);const before=JSON.stringify(s.get('capStudy'));s.db.exec("CREATE TRIGGER fail_comparison BEFORE INSERT ON events WHEN NEW.kind='cap_study_decision' BEGIN SELECT RAISE(ABORT,'injected journal failure'); END");const c=candidate(0);assert.throws(()=>applyCapCandidate(s,c,new Map([[c.id,c.observation!]]),start),/injected/);assert.equal(JSON.stringify(s.get('capStudy')),before);}finally{s.close();}
+});

@@ -2,7 +2,9 @@ import {Store} from './storage';
 import type {Candidate} from './fleet/types';
 
 export function strategyPause(store:Store,c:Candidate,now=Date.now()){
+ if(store.get<any>('executionDrill')?.passed===false)return 'Candidate recovery drill failure; new entries paused';
  if(store.get<any>('engineReplay')?.failed>0)return 'Candidate recorded-engine replay mismatch; new entries paused';
+ const change=store.get<Record<string,{until:number}>>('marketChanges')?.[c.id];if(change&&change.until>now)return 'Candidate rapid market change; observe fresh prices before new entry';
  const condition=c.evidence?.condition;if(!condition)return;
  const rows=store.db.prepare("SELECT time,payload FROM events WHERE kind='fleet_close' ORDER BY id DESC LIMIT 100").all().map(r=>({time:Date.parse(String(r.time)),p:JSON.parse(String(r.payload))}));
  const recent=rows.filter(r=>!r.p.partial&&r.p.regime===condition&&r.p.venue===c.observation?.market.venue&&r.p.strategyVersion&&now-r.time>=0&&now-r.time<7*86400000).slice(0,5);

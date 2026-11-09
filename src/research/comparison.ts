@@ -4,7 +4,8 @@ import {exposureCheck} from '../fleet/conditions';
 import type {Candidate,Observation} from '../fleet/types';
 interface Study {version:string;started:number;last:number;incomplete:boolean;rules:FleetPortfolio;ai:FleetPortfolio;decisions:any[];outcomes:any[];tokens:number;unknownUsage?:number;requests:number;}
 export function comparisonMarkets(store:Store){const s=store.get<Study>('aiComparison');return [...(s?.rules.positions??[]),...(s?.ai.positions??[])].map(p=>({market:p.market,volume24:0}));}
-export function advanceComparison(store:Store,marks:Map<string,Observation>,now=Date.now()){
+export function advanceComparison(store:Store,marks:Map<string,Observation>,now=Date.now()){return store.transaction(()=>advanceComparisonAtomic(store,marks,now));}
+function advanceComparisonAtomic(store:Store,marks:Map<string,Observation>,now:number){
  const s=store.get<Study>('aiComparison');if(!s)return;
  const held=s.rules.positions.length+s.ai.positions.length;
  if(held&&(now-s.last>120000||now<s.last))s.incomplete=true;
@@ -37,6 +38,6 @@ export function comparisonView(store:Store,now=Date.now()){
  const s=store.get<Study>('aiComparison');if(!s)return {status:'Waiting for matched decisions',sample:0,note:'No historical AI answers are invented or re-requested.'};
  let avoidedLosses=0,missedWinners=0;
  for(const d of s.decisions){if(d.branches.ai?.status!=='skipped'||!d.branches.rules?.positionId)continue;const id=d.branches.rules.positionId;if(s.rules.positions.some(p=>p.id===id))continue;const outcomes=s.outcomes.filter(o=>o.branch==='rules'&&o.positionId===id);if(!outcomes.length)continue;const pnl=outcomes.reduce((sum,o)=>sum+o.pnl,0);if(pnl<0)avoidedLosses++;if(pnl>0)missedWinners++;}
- return {status:s.incomplete?'Incomplete — new comparison entries blocked':'Collecting matched forward observations',started:s.started,last:s.last,stale:now-s.last>120000,sample:s.decisions.length,avoidedLosses,missedWinners,requests:s.requests,tokens:s.tokens,unknownUsage:s.unknownUsage??0,cost:null,rules:{closed:s.rules.closed,realized:s.rules.realized,open:s.rules.positions.length},ai:{closed:s.ai.closed,realized:s.ai.realized,open:s.ai.positions.length},recent:s.decisions.slice(-10),note:'Separate research ledgers receive the same reviewed opportunities and observed quotes. Only valid AI responses enter the study. Shared caps and costs apply independently. This measures reviewed opportunities, not every rejected scanner candidate. Token usage is recorded; monetary API cost is unknown without verified billing. Open trades, incomplete monitoring and unequal capital paths prevent simple causal profit claims.'};
+ return {status:s.incomplete?'Incomplete — new comparison entries blocked':'Collecting matched forward observations',started:s.started,last:s.last,stale:now-s.last>120000,sample:s.decisions.length,avoidedLosses,missedWinners,requests:s.requests,tokens:s.tokens,unknownUsage:s.unknownUsage??0,cost:null,rules:{closed:s.rules.closed,realized:s.rules.realized,open:s.rules.positions.length},ai:{closed:s.ai.closed,realized:s.ai.realized,open:s.ai.positions.length},recent:s.decisions.slice(-10),note:'Separate research ledgers receive the same reviewed opportunities and observed quotes. Only valid AI responses enter the study. Shared caps and costs apply independently. This measures reviewed opportunities, not every rejected scanner candidate. Trading P&L excludes AI and hosting bills by design. Token usage is tracked separately. Open trades, incomplete monitoring and unequal capital paths prevent simple causal profit claims.'};
 }
 

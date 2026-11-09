@@ -1,3 +1,4 @@
+import {executionDrill} from './execution/drills';
 import {deliveryConfig,uploadBackup,sendOperationalAlert,pingMonitor} from './delivery';
 import {DatabaseSync} from 'node:sqlite';
 import {mkdirSync,renameSync,readdirSync,rmSync,copyFileSync} from 'node:fs';
@@ -10,6 +11,7 @@ import {replayRecorded} from './research/audit';
 export function operationalView(store:Store,now=Date.now()){
  const heartbeat=store.get<number>('fleetHeartbeat'),desired=store.get<boolean>('fleetDesiredRunning'),monitor=store.get<any>('protectiveMonitor'),portfolio=store.get<any>('fleetPortfolio'),backup=store.get<any>('verifiedBackup'),ai=store.get<any>('deepseekStatus'),replay=store.get<any>('engineReplay');
  const alerts:{code:string;message:string}[]=[];
+ if(store.get<any>('executionDrill')?.passed===false)alerts.push({code:'execution_drill_failed',message:'Isolated execution recovery drill failed; new entries paused.'});
  const delivery=deliveryConfig(),remote=store.get<any>('remoteBackup');
  if(delivery.backup&&(!remote||remote.status!=='verified'||now-remote.time>26*3600000))alerts.push({code:'remote_backup_unverified',message:'No recent verified off-server backup.'});
  if(desired&&(!heartbeat||!Number.isFinite(heartbeat)||heartbeat>now||now-heartbeat>180000))alerts.push({code:'worker_stale',message:'Scanner heartbeat is stale or missing.'});
@@ -19,7 +21,7 @@ export function operationalView(store:Store,now=Date.now()){
  const review=store.get<any>('latestAiTradeReview');if(review?.status==='blocked'&&String(review.reason).includes('HTTP 402'))alerts.push({code:'ai_credit_rejected',message:'AI service rejected the last request for insufficient credit; new entries require a valid review.'});
  if(ai?.ok===false)alerts.push({code:'ai_unavailable',message:'AI service check failed; inspect the backend service configuration.'});
  if(replay?.failed)alerts.push({code:'engine_replay_mismatch',message:'Recorded engine behavior differs from its saved result; research promotion is paused.'});
- return {time:now,alerts,heartbeatAgeMs:heartbeat?now-heartbeat:null,backup:backup??null,replay:replay??null,apiCredit:{status:'unknown',note:'No verified account credit balance connected; token counts are not remaining credit.'},email:{configured:delivery.email,...store.get<any>('emailDelivery')},remoteBackup:{configured:delivery.backup,...remote},liquidationEvidence:{status:'unverified',note:'Published maintenance tiers and mark prices inform a conservative guard. Account-specific liquidation fees and execution remain unverified; live trading stays blocked.'},externalMonitoring:{configured:delivery.heartbeat,...store.get<any>('monitorDelivery'),note:'Dashboard alerts cannot notify you while the entire server is offline. An independent monitor can check /readyz.'},note:'Private backups on this volume protect against bad updates, not loss of the whole volume. Keep a downloaded off-server copy.'};
+ return {executionDrill:store.get('executionDrill')??null,time:now,alerts,heartbeatAgeMs:heartbeat?now-heartbeat:null,backup:backup??null,replay:replay??null,apiCredit:{status:'unknown',note:'No verified account credit balance connected; token counts are not remaining credit.'},email:{configured:delivery.email,...store.get<any>('emailDelivery')},remoteBackup:{configured:delivery.backup,...remote},liquidationEvidence:{status:'unverified',note:'Published maintenance tiers and mark prices inform a conservative guard. Account-specific liquidation fees and execution remain unverified; live trading stays blocked.'},externalMonitoring:{configured:delivery.heartbeat,...store.get<any>('monitorDelivery'),note:'Dashboard alerts cannot notify you while the entire server is offline. An independent monitor can check /readyz.'},note:'Private backups on this volume protect against bad updates, not loss of the whole volume. Keep a downloaded off-server copy.'};
 }
 /** Restores to a disposable file and validates data without starting a second worker. */
 export async function verifiedBackup(store:Store,dir='data',now=Date.now()){
@@ -38,6 +40,7 @@ export async function verifiedBackup(store:Store,dir='data',now=Date.now()){
  }catch{store.put('verifiedBackup',{status:'failed',time:now,note:'Snapshot or restore validation failed. Do not assume a usable backup.'});}
 }
 export async function maintainOperations(store:Store,dir='data',now=Date.now()){
+ const drill=store.get<any>('executionDrill');if(!drill||now-drill.time>86400000)store.put('executionDrill',await executionDrill(now));
  const replay=store.get<any>('engineReplay');if(!replay||now-replay.time>=300000)replayRecorded(store,now);
  const backup=store.get<any>('verifiedBackup');if(!backup||now-backup.time>=(backup.status==='verified'?86400000:3600000))await verifiedBackup(store,dir,now);
  const current=store.get<any>('verifiedBackup'),remote=store.get<any>('remoteBackup');
@@ -45,6 +48,6 @@ export async function maintainOperations(store:Store,dir='data',now=Date.now()){
  const view=operationalView(store,now),old=store.get<string>('operationAlertKey'),key=view.alerts.map(a=>a.code).sort().join(',');
  if(old!==key){store.event('operations_alert',{alerts:view.alerts,reason:key?'Operational checks need attention':'Operational checks recovered'});store.put('operationAlertKey',key);}
  await sendOperationalAlert(store,view.alerts,now);
- await pingMonitor(store,!view.alerts.some(a=>['worker_stale','protection_stale','ledger_uncertain','engine_replay_mismatch'].includes(a.code)),now);
+ await pingMonitor(store,!view.alerts.some(a=>['worker_stale','protection_stale','ledger_uncertain','engine_replay_mismatch','execution_drill_failed'].includes(a.code)),now);
  store.put('operations',operationalView(store,now));
 }
