@@ -1,3 +1,4 @@
+import {storageHealth,backupHeadroom} from './storage-health';
 import 'dotenv/config';
 import {DatabaseSync,backup} from 'node:sqlite';
 import {mkdirSync,writeFileSync,readFileSync,chmodSync} from 'node:fs';
@@ -7,6 +8,7 @@ import {loadSettings} from './runtime-settings';
 
 /** Consistent database snapshot; never copies a live WAL database as a lone file. */
 export async function exportMemory(dir='data'){
+ const health=storageHealth(dir);if(!backupHeadroom(health.freeBytes,health.databaseBytes,1).safe)throw Error('Insufficient free space for a private export');
  const target=join(dir,'private-exports',new Date().toISOString().replace(/[:.]/g,'-')+'-'+randomUUID().slice(0,8));
  mkdirSync(target,{recursive:true,mode:0o700});
  const source=new DatabaseSync(join(dir,'bot.sqlite'),{readOnly:true});
