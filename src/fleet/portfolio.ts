@@ -65,7 +65,7 @@ function openWithLimit(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation
  if(transfer){s.wallets[other]-=transfer;s.wallets[venue]+=transfer;}s.wallets[venue]-=total;s.fees+=fill.fee;
  const position:Position={id:randomUUID(),worker:c.worker,market:o.market,side:c.side,qty:fill.qty,entry:fill.price,margin,leverage,regime:marketCondition(o).name,strategyVersion:'fleet-evidence-v1:'+takeProfitPercent+':'+leverage,stop:fill.price*(1+(c.side==='long'?-distance:distance)),peak:fill.price,opened:now,entryFee:fill.fee,funding:0,fundingNext:o.funding?.next,fundingRate:o.funding?.rate,fundingCycle:o.funding?.cycle};
  if(adaptive){position.exitPolicy={version:"volatility-v1",distance};position.strategyVersion="volatility-v1";}
- if(!adaptive&&takeProfitPercent>0)position.takeProfit=fill.price*(1+(c.side==='long'?1:-1)*takeProfitPercent/100);
+ position.takeProfit=fill.price*(1+(c.side==='long'?1:-1)*(adaptive?3*distance:(takeProfitPercent||24)/100));
  s.positions.push(position);s.entered.push(entryId);s.entryDays[day]=(s.entryDays[day]??0)+1;return {position,fill,transfer,reason:'Approved deterministic signal and shared risk checks',budget};
 }
 export function updateFunding(s:FleetPortfolio,p:Position,o:Observation,now:number){
@@ -87,6 +87,7 @@ export function exitSignal(p:Position,o:Observation,dailyLocked:boolean){
   const d=p.exitPolicy.distance;if(!Number.isFinite(d)||d<.02||d>.12)throw Error("Invalid adaptive exit distance");
   if(p.side==='long'){p.peak=Math.max(p.peak,o.price);if(o.bids[0][0]>=p.entry*(1+d))p.stop=Math.max(p.stop,p.entry+costs);if(p.peak>=p.entry*(1+2*d))p.stop=Math.max(p.stop,p.peak*(1-d));if(o.bids[0][0]<=p.stop)return "adaptive_stop_or_trailing";}
   else{p.peak=Math.min(p.peak,o.price);if(o.asks[0][0]<=p.entry*(1-d))p.stop=Math.min(p.stop,p.entry-costs);if(p.peak<=p.entry*(1-2*d))p.stop=Math.min(p.stop,p.peak*(1+d));if(o.asks[0][0]>=p.stop)return "adaptive_stop_or_trailing";}
+  if(p.takeProfit!==undefined&&(p.side==='long'?o.bids[0][0]>=p.takeProfit:o.asks[0][0]<=p.takeProfit))return 'adaptive_take_profit';
   return undefined;
  }
  if(p.side==='long'&&o.bids[0][0]>=p.entry*1.06)p.stop=Math.max(p.stop,p.entry+costs);
