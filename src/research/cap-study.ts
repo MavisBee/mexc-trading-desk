@@ -1,3 +1,4 @@
+import {exitMarkets,advanceExitStudy,applyExitCandidate} from './exit-study';
 import {Store} from '../storage';
 import {newPortfolio,openResearchProposal,closePosition,exitSignal,updateFunding,riskCheck,equity,fresh,type FleetPortfolio} from '../fleet/portfolio';
 import {allocationPlan} from '../fleet/allocation';
@@ -9,8 +10,8 @@ type Branch={portfolio:FleetPortfolio;peak:number;drawdown:number;value:number|n
 type Study={version:number;started:number;last:number;incomplete:boolean;four:Branch;eight:Branch;seen:string[];decisions:any[];tokens:number;reviews:number};
 const names=['four','eight'] as const;
 function init(seed:number,now:number):Study{const branch=():Branch=>({portfolio:newPortfolio(seed,now),peak:seed,drawdown:0,value:seed,days:{}});return {version:2,started:now,last:now,incomplete:false,four:branch(),eight:branch(),seen:[],decisions:[],tokens:0,reviews:0};}
-export function capMarkets(store:Store){const s=store.get<Study>('capStudy');return names.flatMap(n=>(s?.[n].portfolio.positions??[]).map(p=>({market:p.market,volume24:0})));}
-export function advanceCapStudy(store:Store,marks:Map<string,Observation>,now=Date.now()){return store.transaction(()=>advanceCapStudyAtomic(store,marks,now));}
+export function capMarkets(store:Store){const s=store.get<Study>('capStudy');return [...exitMarkets(store),...names.flatMap(n=>(s?.[n].portfolio.positions??[]).map(p=>({market:p.market,volume24:0})))];}
+export function advanceCapStudy(store:Store,marks:Map<string,Observation>,now=Date.now()){advanceExitStudy(store,marks,now);return store.transaction(()=>advanceCapStudyAtomic(store,marks,now));}
 function advanceCapStudyAtomic(store:Store,marks:Map<string,Observation>,now:number){
  const s=store.get<Study>('capStudy');if(!s)return;const positions=names.flatMap(n=>s[n].portfolio.positions);
  if(positions.length&&(now-s.last>120000||now<s.last))s.incomplete=true;
@@ -35,7 +36,7 @@ export function applyCapCandidate(store:Store,c:Candidate,marks:Map<string,Obser
  const s=store.get<Study>('capStudy');if(!s||s.incomplete)return;
  const row:any={time:now,symbol:c.symbol,condition:c.evidence?.condition??'unknown',branches:{}};
  for(const n of names){try{const v=params(store,s,n,c,marks,now);const r=openResearchProposal(s[n].portfolio,c,marks,v.allocation,v.cap,now,v.tp,20,v.leverage,v.limit);row.branches[n]={status:'filled',margin:r.position.margin,positionId:r.position.id,leverage:v.leverage,takeProfit:v.tp,strategyVersion:r.position.strategyVersion};}catch(e){row.branches[n]={status:'blocked',reason:e instanceof Error?e.message:'Validation failed'};}}
- s.decisions.push(row);s.decisions=s.decisions.slice(-500);store.transaction(()=>{store.put('capStudy',s);store.event('cap_study_decision',row);});
+ s.decisions.push(row);s.decisions=s.decisions.slice(-500);store.transaction(()=>{store.put('capStudy',s);store.event('cap_study_decision',row);});applyExitCandidate(store,c,marks,s.four.portfolio.seed,now);
 }
 /** Independent of the main portfolio's cap. One common AI decision for both research arms. */
 export async function runCapStudy(store:Store,candidates:Candidate[],seed:number,refresh:(c:Candidate)=>Promise<Candidate>,ready:()=>boolean,now=Date.now(),reviewer:typeof reviewTrade=reviewTrade){

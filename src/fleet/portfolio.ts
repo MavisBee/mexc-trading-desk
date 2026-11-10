@@ -1,3 +1,4 @@
+import {volatilityDistance} from './adaptive-exit';
 import {marketCondition,exposureCheck} from './conditions';
 import {validateLeverage,marginGuard} from './leverage';
 import {randomUUID} from 'node:crypto';
@@ -25,11 +26,12 @@ export function riskCheck(s:FleetPortfolio,marks:Map<string,Observation>,now:num
  if(s.risk&&riskDay(new Date(now))>s.risk.day&&!s.uncertain&&(s.positions.length===0||now-s.risk.lastSampleAt<=120000))s.risk=undefined;
  const result=assessAccountRisk(s.risk,{time:now,equity:value,complete:true,reconciled:!s.uncertain,permissionsSafe:true,flat:s.positions.length===0},[],now);s.risk=result.state;return result;}
 export function openProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation>,allocation:number,cap:number|undefined,now:number,takeProfitPercent=24,reservePercent=0,leverage=1){return openWithLimit(s,c,marks,allocation,cap,now,takeProfitPercent,reservePercent,leverage,4);}
-export function openResearchProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation>,allocation:number,cap:number|undefined,now:number,takeProfitPercent:number,reservePercent:number,leverage:number,dailyLimit:4|8){if(dailyLimit!==4&&dailyLimit!==8)throw Error('Invalid research cap');return openWithLimit(s,c,marks,allocation,cap,now,takeProfitPercent,reservePercent,leverage,dailyLimit);}
-function openWithLimit(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation>,allocation:number,cap:number|undefined,now:number,takeProfitPercent:number,reservePercent:number,leverage:number,dailyLimit:number){
+export function openResearchProposal(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation>,allocation:number,cap:number|undefined,now:number,takeProfitPercent:number,reservePercent:number,leverage:number,dailyLimit:4|8,adaptive=false){if(dailyLimit!==4&&dailyLimit!==8)throw Error('Invalid research cap');return openWithLimit(s,c,marks,allocation,cap,now,takeProfitPercent,reservePercent,leverage,dailyLimit,adaptive);}
+function openWithLimit(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation>,allocation:number,cap:number|undefined,now:number,takeProfitPercent:number,reservePercent:number,leverage:number,dailyLimit:number,adaptive=false){
  const o=c.observation;if(o)validateLeverage(o.market,leverage);if(!c.eligible||!fresh(o,now)||c.id!==o.market.id)throw Error('Candidate evidence not approved');
  if(!Number.isFinite(allocation)||allocation<=0||allocation>100||cap!==undefined&&(!Number.isFinite(cap)||cap<=0))throw Error('Invalid allocation');
  if(!Number.isFinite(takeProfitPercent)||takeProfitPercent<0||takeProfitPercent>90)throw Error('Invalid allocation: take profit must be 0–90 percent');
+ const distance=adaptive?volatilityDistance(o):.06;
  const day=riskDay(new Date(now));
  if(!s.entryDays){if(s.entered.length)throw Error('Shared daily entry history unavailable');s.entryDays={};}
  if(Object.values(s.entryDays).some(n=>!Number.isInteger(n)||n<0))throw Error('Shared daily entry history invalid');
@@ -44,25 +46,26 @@ function openWithLimit(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation
  if(o.market.venue==='spot'&&c.side!=='long')throw Error('Spot cannot short');
  if(o.market.venue==='futures'&&(!o.funding||o.funding.next<=now))throw Error('Missing future funding schedule');
  if(!Number.isFinite(reservePercent)||reservePercent<0||reservePercent>100)throw Error('Invalid allocation reserve');
- const value=equity(s,marks,now),existingRisk=s.positions.reduce((sum,p)=>sum+p.qty*p.entry*(.06+2*p.market.fee+.001),0);
- const riskBudget=reservePercent?Math.max(0,risk.remaining-existingRisk)/(.06+2*o.market.fee+.001):Infinity;
+ const value=equity(s,marks,now),existingRisk=s.positions.reduce((sum,p)=>sum+p.qty*p.entry*((p.exitPolicy?.distance??.06)+2*p.market.fee+.001),0);
+ const riskBudget=reservePercent?Math.min(Math.max(0,risk.remaining-existingRisk),adaptive?value*allocation/100*(.06+2*o.market.fee+.001):Infinity)/(distance+2*o.market.fee+.001):Infinity;
  const costPerNotional=1/leverage+o.market.fee;
  const cashEnvelope=Math.min(value*allocation/100,cap??Infinity,leverage>1?value*.2:Infinity);
- const budget=leverage===1?Math.min(value*allocation/100/(reservePercent?1+o.market.fee:1),cap??Infinity,riskBudget,o.market.maxNotional??Infinity,Math.max(0,s.wallets.spot+s.wallets.futures-value*reservePercent/100)/(1+o.market.fee)):Math.min(cashEnvelope/costPerNotional,riskBudget,value*.03/(.06+2*o.market.fee+.001),o.market.maxNotional??Infinity,Math.max(0,s.wallets.spot+s.wallets.futures-value*Math.max(20,reservePercent)/100)/costPerNotional);
+ const budget=leverage===1?Math.min(value*allocation/100/(reservePercent?1+o.market.fee:1),cap??Infinity,riskBudget,o.market.maxNotional??Infinity,Math.max(0,s.wallets.spot+s.wallets.futures-value*reservePercent/100)/(1+o.market.fee)):Math.min(cashEnvelope/costPerNotional,riskBudget,value*.03/(distance+2*o.market.fee+.001),o.market.maxNotional??Infinity,Math.max(0,s.wallets.spot+s.wallets.futures-value*Math.max(20,reservePercent)/100)/costPerNotional);
  const qty=floor(Math.min(budget/(o.asks[0][0]*1.0005),o.market.maxQty),o.market.step);
  if(qty<o.market.minQty||qty<=0)throw Error('Exchange minimum exceeds shared entry budget');
  const fill=simulateFill(o,qty,c.side==='long');if(fill.qty<o.market.minQty||fill.notional<o.market.minNotional||fill.notional>budget+1e-8)throw Error('Exchange minimum or budget blocks fill');
- if(existingRisk+fill.notional*(.06+2*o.market.fee+.001)>risk.remaining)throw Error('Shared remaining daily allowance cannot cover planned stops and costs');
+ if(existingRisk+fill.notional*(distance+2*o.market.fee+.001)>risk.remaining)throw Error('Shared remaining daily allowance cannot cover planned stops and costs');
  const tier=o.market.riskTiers?.find(t=>t.maxQty>=fill.qty);
  if(leverage>1&&o.market.riskTiers?.length&&(!tier||tier.maxLeverage<leverage))throw Error('Invalid allocation: risk tier does not support exposure');
  const margin=fill.notional/leverage;
  const guard=marginGuard({entry:fill.price,qty:fill.qty,margin,side:c.side,funding:0,market:o.market});
- if(leverage>1&&Math.abs(guard/fill.price-1)<.09)throw Error('Invalid allocation: insufficient margin buffer beyond stop');
+ if(leverage>1&&Math.abs(guard/fill.price-1)<distance+.03)throw Error('Invalid allocation: insufficient margin buffer beyond stop');
  const total=margin+fill.fee,venue=o.market.venue,other=venue==='spot'?'futures':'spot';let transfer=0;
  if(s.wallets[venue]<total){transfer=total-s.wallets[venue];if(transfer>s.wallets[other]+1e-8)throw Error('Insufficient shared cash');}
  if(transfer){s.wallets[other]-=transfer;s.wallets[venue]+=transfer;}s.wallets[venue]-=total;s.fees+=fill.fee;
- const position:Position={id:randomUUID(),worker:c.worker,market:o.market,side:c.side,qty:fill.qty,entry:fill.price,margin,leverage,regime:marketCondition(o).name,strategyVersion:'fleet-evidence-v1:'+takeProfitPercent+':'+leverage,stop:fill.price*(c.side==='long'?.94:1.06),peak:fill.price,opened:now,entryFee:fill.fee,funding:0,fundingNext:o.funding?.next,fundingRate:o.funding?.rate,fundingCycle:o.funding?.cycle};
- if(takeProfitPercent>0)position.takeProfit=fill.price*(1+(c.side==='long'?1:-1)*takeProfitPercent/100);
+ const position:Position={id:randomUUID(),worker:c.worker,market:o.market,side:c.side,qty:fill.qty,entry:fill.price,margin,leverage,regime:marketCondition(o).name,strategyVersion:'fleet-evidence-v1:'+takeProfitPercent+':'+leverage,stop:fill.price*(1+(c.side==='long'?-distance:distance)),peak:fill.price,opened:now,entryFee:fill.fee,funding:0,fundingNext:o.funding?.next,fundingRate:o.funding?.rate,fundingCycle:o.funding?.cycle};
+ if(adaptive){position.exitPolicy={version:"volatility-v1",distance};position.strategyVersion="volatility-v1";}
+ if(!adaptive&&takeProfitPercent>0)position.takeProfit=fill.price*(1+(c.side==='long'?1:-1)*takeProfitPercent/100);
  s.positions.push(position);s.entered.push(entryId);s.entryDays[day]=(s.entryDays[day]??0)+1;return {position,fill,transfer,reason:'Approved deterministic signal and shared risk checks',budget};
 }
 export function updateFunding(s:FleetPortfolio,p:Position,o:Observation,now:number){
@@ -80,6 +83,12 @@ export function exitSignal(p:Position,o:Observation,dailyLocked:boolean){
  if(dailyLocked)return 'shared_daily_loss_limit';if(p.exitReason)return p.exitReason;
  // Cost-aware break-even estimate, not a guaranteed net profit after gaps/future funding.
  const costs=p.entryFee/p.qty+Math.max(0,p.funding)/p.qty+p.entry*(p.market.fee+.001);
+ if(p.exitPolicy){
+  const d=p.exitPolicy.distance;if(!Number.isFinite(d)||d<.02||d>.12)throw Error("Invalid adaptive exit distance");
+  if(p.side==='long'){p.peak=Math.max(p.peak,o.price);if(o.bids[0][0]>=p.entry*(1+d))p.stop=Math.max(p.stop,p.entry+costs);if(p.peak>=p.entry*(1+2*d))p.stop=Math.max(p.stop,p.peak*(1-d));if(o.bids[0][0]<=p.stop)return "adaptive_stop_or_trailing";}
+  else{p.peak=Math.min(p.peak,o.price);if(o.asks[0][0]<=p.entry*(1-d))p.stop=Math.min(p.stop,p.entry-costs);if(p.peak<=p.entry*(1-2*d))p.stop=Math.min(p.stop,p.peak*(1+d));if(o.asks[0][0]>=p.stop)return "adaptive_stop_or_trailing";}
+  return undefined;
+ }
  if(p.side==='long'&&o.bids[0][0]>=p.entry*1.06)p.stop=Math.max(p.stop,p.entry+costs);
  if(p.side==='short'&&o.asks[0][0]<=p.entry*.94)p.stop=Math.min(p.stop,p.entry-costs);
  if(p.side==='long'){p.peak=Math.max(p.peak,o.price);if(p.peak>=p.entry*1.12)p.stop=Math.max(p.stop,p.entry*1.06,p.peak*.94);if(o.bids[0][0]<=p.stop)return 'stop_or_trailing_stop';}

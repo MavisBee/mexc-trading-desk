@@ -84,3 +84,13 @@ Inspect existing files and current branch head first. Implement bounded changes,
 
 Validation for this update: TypeScript build, frontend JavaScript syntax check and all 154 tests passed locally. Cloud rollout and cleanup execution have not been verified for this update.
 
+
+## Adaptive exit comparison — 10 November 2026
+
+New src/research/exit-study.ts automatically receives the cap study's refreshed, AI-approved candidates. Separate persisted baseline/adaptive portfolios use 1x leverage, 20% allocation/reserve and four daily entries. The existing main demo and its open positions retain their prior exits. The comparison is exposed on the research replay page.
+
+Baseline has 6% stop, cost-aware break-even at 6%, trailing activation at 12%, 24% target and trend reversal. Adaptive has no fixed TP or trend-reversal exit. Initial distance is three standard deviations of the last 30 log close returns, floored at 2%; entries requiring over 12% are rejected. This is a close-return volatility proxy, NOT ATR. Break-even starts at one initial distance and trailing at two; the trailing distance remains the entry-calibrated distance. Stops only tighten. These are initial experimental parameters, not optimized settings or AI discretionary price levels.
+
+Wider stops constrain notional to the same planned cash-risk envelope. Both arms retain daily risk, funding, position count, book-fill and minimum-order checks. Observations absent for over 120 seconds invalidate comparison evidence and block new entries; remaining positions continue monitoring. Invalidated cohorts currently require explicit review before a new cohort is started; no silent reset or automatic promotion. Existing cap-study candidate nomination creates selection bias. This compares complete exit packages, so results cannot isolate the causal effect of a single threshold. Post-exit recovery studies and unseen historical evaluation of this new package remain future work.
+
+Files: src/fleet/adaptive-exit.ts, src/fleet/portfolio.ts, src/fleet/types.ts, src/research/exit-study.ts, cap-study hooks, dashboard API/UI and tests/adaptive-exit.test.ts. Live trading stays disabled. This deployment does not remove protective stops or turn the 10% daily gate into a guaranteed maximum loss.
