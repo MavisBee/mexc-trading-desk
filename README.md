@@ -67,3 +67,7 @@ Live combined spot/futures balances, live trading, withdrawal-permission verific
 ## Read-only account diagnostic
 
 Run npm.cmd run doctor to verify key-level permissions and fetch spot/futures balances. This command cannot place orders. It saves sanitized results in SQLite and rejects unknown nonzero asset valuations. Futures equity already includes unrealized PnL and is counted once. Valuation is in USDT using direct spot quote prices, not guaranteed USD liquidation proceeds. This diagnostic does not yet cover Earn, margin or other products, reconcile external flows, or enforce the live daily cutoff. A zero API balance is not evidence that the paper $5 exists in the real account.
+
+## Continuing development
+Read [the current AI/maintainer handover](docs/AI-HANDOVER.md) before older setup notes. It covers storage retention, deployment verification, safety boundaries and unfinished work.
+

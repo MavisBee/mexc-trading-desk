@@ -1,0 +1,86 @@
+# AI and maintainer handover
+
+Updated 10 November 2026. Read this before older setup documents, some of which describe earlier prototypes. Verify code and deployment state rather than treating this document as proof of a running service.
+
+## Purpose and safety boundary
+
+This is a MEXC spot/futures **paper trading and research** desk with three scanners. It is not an enabled real-money execution service. Live-start requests remain rejected. Do not enable live trading merely because keys exist, tests pass or paper results look profitable. Withdrawals and transfers are prohibited. Never publish .env, data/, private exports, logs or authenticated launcher URLs.
+
+Main demo: at most four entries per Lagos day, not a quota; zero is valid. Three concurrent positions, cash reserve and 10% day-start equity loss controls remain independent of AI recommendations. Futures research supports qualified leverage from 1x to 5x; spot is 1x. Separate four-versus-eight-entry research does not change the main cap. Fees and funding affect trading results; AI and hosting bills are separate. Stops and loss gates do not guarantee a maximum realized loss.
+
+DeepSeek reviews evidenced candidates; deterministic code validates the answer and risk limits. Learning means recording outcomes, comparing policies and testing proposals, not continuously retraining a model or granting it authority to relax safeguards. Missing data must stay unknown. Candle replay can be ambiguous when entry and exit levels occur in the same candle.
+
+## Navigation for the next developer
+
+- src/dashboard.ts: authenticated HTTP API, page-specific state, worker supervision.
+- src/fleet-run.ts and src/fleet/: scanners, persisted demo portfolio and decisions.
+- src/storage.ts: SQLite persistence; src/calendar.ts: P&L calendar.
+- src/operations.ts: maintenance scheduling, backup verification and operational status.
+- src/storage-health.ts: application directory size and actual disk headroom.
+- src/storage-maintenance.ts: equity/decision compaction, evidence budgets, growth estimates.
+- src/decision-summary.ts: daily repeated-decision counters.
+- src/research/retention.ts: raw replay expiry while preserving reports.
+- src/process-lock.ts: single-worker ownership; complete lock records published atomically.
+- src/desk-view.ts and web/app.js: activity pagination and lazy page loading.
+- tests/: safety, recovery, strategy, storage and accounting regression tests.
+
+## Storage policy implemented in this update
+
+Cleanup is deterministic maintenance, not an AI deciding which losing evidence to erase. A verified backup no older than 26 hours is required for these compactions/expirations.
+
+| Category | Policy |
+|---|---|
+| Repeated decisions | Compact daily count with first/last timestamps; changed reasons remain separate |
+| Detailed decision events | After 30 days, summarize by coin/side/reasons/condition; after 7 days when raw decision payload exceeds 64 MB; max 100 rows per batch |
+| Equity samples | Older than 7 days compact into UTC-hour first/last/min/max, sample count and gap flag; max 24 hours per batch |
+| Replay inputs | Normally 30 days/latest 500 runs; under pressure 7 days/latest 100; 256 MB raw payload budget; max 25 runs per batch |
+| Observed books | 64 MB payload budget, max 100 old records removed per batch |
+| Exact engine inputs | 128 MB payload budget, max 100 old records removed per batch |
+| Verified local backups | Normally keep two; keep one after successful verification when backup directory exceeds 1.5 GB |
+
+Raw inputs expiring means exact replay of those inputs is no longer possible. Reports, strategy outcomes, executed trades, fees and funding are retained. Calendar compaction has an equivalence regression test. Old detailed activity becomes summaries rather than individual rows.
+
+Maintenance runs with the dashboard; equity/decision and evidence-budget work is hourly, replay expiry uses the existing maintenance loop. No manual delete is needed once this version is deployed and backup eligibility passes. Storage health pauses bulky research at 4 GB or inadequate free disk space. The app tracks up to 168 hourly size samples; daily net growth and days remaining need 24 hours and are estimates only.
+
+These are payload budgets, not hard caps on SQLite file size or the whole Railway volume. SQLite reuses deleted pages; do not run an unplanned VACUUM on a nearly full live volume. Trade histories and summary tables still grow. Historical failed exports or abandoned restore files are not comprehensively auto-deleted. One backup can itself exceed its budget. Never promise indefinite operation below 5 GB; monitor and export/archive safely when necessary.
+
+## Dashboard changes
+
+The browser requests state for the active page. Heavy research/calendar reports load on their pages; default /api/state remains compatible with existing clients. Activity is paginated in groups of 50, with filters applying to the current page. Offset pagination may shift as new events arrive. Polling is every five seconds and skips hidden browser tabs. Some shared overview calculations remain; this is not a full performance rewrite.
+
+## Run and validate
+
+Node.js 24+ is required. From the project directory:
+
+    npm ci --ignore-scripts
+    npm run build
+    npm test
+    node --check web/app.js
+
+Use existing dashboard startup configuration; do not launch a second fleet worker alongside its supervisor. Local Windows launcher is Start Trading Desk.cmd. Railway uses the repository deployment configuration and a persistent volume mounted at /app/data. Environment variables are configured privately in Railway, never committed.
+
+SQLite WAL is authoritative: use the application's verified backup/export workflow. Copying only an actively written bot.sqlite can lose recent records. Stop duplicate writers before migration; restore into a disposable location and validate before replacing production state. Keep an off-server backup: same-volume copies do not survive volume loss.
+
+## Last verified cloud facts and recovery
+
+Public app: https://northwest.up.railway.app/ . The Railway volume was verified as 5 GB. The last observed storage total was approximately 594 MB, including about 413 MB of verified backups; these are historical measurements, not current claims.
+
+The previous demo startup failure was an empty paper-bot.lock left after storage exhaustion. After confirming no fleet process existed, that empty file was renamed for diagnosis; automatic restart produced a fresh heartbeat and completed monitoring. A subsequent published fix atomically writes complete lock records. Never remove a valid or ambiguous lock while a worker may exist. Earlier full-volume startup indexing was removed; do not reintroduce expensive unconditional migrations without headroom checks.
+
+This storage update must still be checked on Railway after deployment: successful build, fresh fleet heartbeat, backup verification, cleanup timestamps, working calendar/activity and /readyz. /healthz alone only proves the web process responds. Source publication does not prove cloud rollout or cleanup completion.
+
+## Remaining work / do not claim complete
+
+- Production exchange order submission, duplicate-safe recovery, account reconciliation and confirmed exchange-hosted protection must pass live acceptance before enabling real money. Existing coordinator tests and read-only evidence are not live acceptance.
+- Exact liquidation costs/account-specific maintenance tiers remain incompletely verified.
+- External email delivery, independent uptime monitoring and off-server backup delivery require private configuration and verification.
+- Daily decision summaries and report histories have no comprehensive archival cap yet. Add measured, evidence-preserving long-term archival rather than deleting losing results.
+- Test page-specific UI in the deployed browser; add stable cursor pagination if activity shifts are problematic.
+- Never reset the portfolio or delete bot.sqlite to fix a display or lock issue.
+
+## How to continue safely
+
+Inspect existing files and current branch head first. Implement bounded changes, run build/tests/JS syntax checks, and publish only source/docs/tests through an explicit allowlist. Record the commit and distinguish local verification from cloud verification. Keep this handover current whenever behavior, limits or operational state changes.
+
+Validation for this update: TypeScript build, frontend JavaScript syntax check and all 154 tests passed locally. Cloud rollout and cleanup execution have not been verified for this update.
+

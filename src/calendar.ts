@@ -14,7 +14,7 @@ export function profitCalendar(store:Store){
   if(row.kind==='fleet_equity'&&Number.isFinite(p.equity)){
    if(!d.samples){const continuous=previous&&time-previous.time<=120000;d.opening=continuous?previous!.equity:p.equity;d.first=String(row.time);if(!continuous)d.gaps=true;}
    else if(previous&&time-previous.time>120000)d.gaps=true;
-   d.samples++;d.closing=p.equity;d.last=String(row.time);d.change=d.closing-d.opening;previous={time,equity:p.equity};
+   const summary=p.equitySummary;d.samples+=summary?.count??1;d.closing=summary?.lastEquity??p.equity;d.last=summary?.last??String(row.time);d.gaps=d.gaps||summary?.gaps===true;d.aggregated=d.aggregated||!!summary;d.change=d.closing-d.opening;previous={time:Date.parse(d.last),equity:d.closing};
   }
   if(['fleet_open','fleet_close'].includes(String(row.kind)))d.trades.push({time:String(row.time),kind:row.kind,...p});
   if(row.kind==='fleet_open')d.entries++;
