@@ -2,6 +2,14 @@ import {Store} from '../storage';
 import {PublicData} from './data';
 import type {FleetPortfolio} from './portfolio';
 
+/** MEXC can revise a contract's settlement cadence. Accept an interval matching
+ * either adjacent record's declared cycle (within two minutes); still reject gaps. */
+export function fundingScheduleValid(rates:{time:number;cycle:number}[],toleranceMs=120000){
+ return rates.every((r,i)=>Number.isFinite(r.time)&&Number.isFinite(r.cycle)&&r.cycle>0&&
+  (i===0||(()=>{const prev=rates[i-1],delta=r.time-prev.time;return delta>0&&
+   (Math.abs(delta-prev.cycle)<=toleranceMs||Math.abs(delta-r.cycle)<=toleranceMs);})()));
+}
+
 // Paper-only reconciliation. Historical candle opens approximate settlement marks;
 // they are never represented as actual exchange funding debits.
 export async function recoverFlatFunding(store:Store,p:FleetPortfolio,client:PublicData,now=Date.now()){
@@ -28,7 +36,7 @@ export async function recoverFlatFunding(store:Store,p:FleetPortfolio,client:Pub
    const data=await client.mexc('/api/v1/contract/funding_rate/history',{symbol:t.symbol,page_num:'1',page_size:'1000'});
    if(!Array.isArray(data.resultList)||!data.resultList.length)throw Error('Missing historical funding');
    const rates=data.resultList.map((r:any)=>({symbol:r.symbol,time:Number(r.settleTime),rate:Number(r.fundingRate),cycle:Number(r.collectCycle)*3600000})).sort((a:any,b:any)=>a.time-b.time);
-   if(rates.some((r:any,i:number)=>r.symbol!==t.symbol||![r.time,r.rate,r.cycle].every(Number.isFinite)||r.cycle<=0||Math.abs(r.rate)>.1||i>0&&(r.time<=rates[i-1].time||r.time-rates[i-1].time!==r.cycle)))throw Error('Incomplete funding schedule');
+   if(rates.some((r:any)=>r.symbol!==t.symbol||![r.time,r.rate,r.cycle].every(Number.isFinite)||Math.abs(r.rate)>.1)||!fundingScheduleValid(rates))throw Error('Incomplete funding schedule: invalid rate, duplicate timestamp, or gap beyond adjacent declared settlement cycles');
    if(rates[0].time>t.start||rates.at(-1).time<t.end)throw Error('Historical funding does not cover trade');
    for(const r of rates.filter((r:any)=>r.time>t.start&&r.time<=t.end)){
     const sec=r.time/1000,bars=await client.mexc('/api/v1/contract/kline/'+t.symbol,{interval:'Min1',start:String(sec),end:String(sec+60)});
