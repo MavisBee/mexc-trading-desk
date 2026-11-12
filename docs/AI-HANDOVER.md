@@ -1,6 +1,6 @@
 # AI and maintainer handover
 
-Updated 10 November 2026. Read this before older setup documents, some of which describe earlier prototypes. Verify code and deployment state rather than treating this document as proof of a running service.
+Updated 12 November 2026. Read this before older setup documents, some of which describe earlier prototypes. Verify code and deployment state rather than treating this document as proof of a running service.
 
 ## Purpose and safety boundary
 
@@ -31,18 +31,18 @@ Cleanup is deterministic maintenance, not an AI deciding which losing evidence t
 | Category | Policy |
 |---|---|
 | Repeated decisions | Compact daily count with first/last timestamps; changed reasons remain separate |
-| Detailed decision events | After 30 days, summarize by coin/side/reasons/condition; after 7 days when raw decision payload exceeds 64 MB; max 100 rows per batch |
+| Detailed decision events | After 7 days, summarize by coin/side/reasons/condition; max 100 rows per maintenance pass |
 | Equity samples | Older than 7 days compact into UTC-hour first/last/min/max, sample count and gap flag; max 24 hours per batch |
-| Replay inputs | Normally 30 days/latest 500 runs; under pressure 7 days/latest 100; 256 MB raw payload budget; max 25 runs per batch |
-| Observed books | 64 MB payload budget, max 100 old records removed per batch |
-| Exact engine inputs | 128 MB payload budget, max 100 old records removed per batch |
+| Replay candle inputs | 7 days/latest 500 runs (100 under pressure); 256 MB raw payload budget; max 25 runs per maintenance pass. Replay reports stay available after candles expire |
+| Observed books | 7 days, 64 MB payload budget, max 250 records per maintenance pass |
+| Exact engine inputs | 7 days, 128 MB payload budget, max 250 records per maintenance pass |
 | Verified local backups | Normally keep two; keep one after successful verification when backup directory exceeds 1.5 GB |
 
 Raw inputs expiring means exact replay of those inputs is no longer possible. Reports, strategy outcomes, executed trades, fees and funding are retained. Calendar compaction has an equivalence regression test. Old detailed activity becomes summaries rather than individual rows.
 
-Maintenance runs with the dashboard; equity/decision and evidence-budget work is hourly, replay expiry uses the existing maintenance loop. No manual delete is needed once this version is deployed and backup eligibility passes. Storage health pauses bulky research at 4 GB or inadequate free disk space. The app tracks up to 168 hourly size samples; daily net growth and days remaining need 24 hours and are estimates only.
+Maintenance runs with the dashboard; bounded raw-evidence cleanup is attempted each minute, while equity compaction is hourly. No manual delete is needed once this version is deployed and backup eligibility passes. Storage health pauses bulky research at 4 GB or inadequate free disk space. The app tracks up to 168 hourly size samples; daily net growth and days remaining need 24 hours and are estimates only.
 
-These are payload budgets, not hard caps on SQLite file size or the whole Railway volume. SQLite reuses deleted pages; do not run an unplanned VACUUM on a nearly full live volume. Trade histories and summary tables still grow. Historical failed exports or abandoned restore files are not comprehensively auto-deleted. One backup can itself exceed its budget. Never promise indefinite operation below 5 GB; monitor and export/archive safely when necessary.
+These are payload budgets, not hard caps on SQLite file size or the whole Railway volume. SQLite reuses deleted pages; do not run an unplanned VACUUM on a nearly full live volume. Trade accounting, daily summaries, compacted decisions and strategy outcome summaries are intentionally retained, so the database can still grow slowly. Historical failed exports or abandoned restore files are not comprehensively auto-deleted. One backup can itself exceed its budget. Never promise indefinite operation below 5 GB; monitor and export/archive safely when necessary.
 
 ## Dashboard changes
 
@@ -116,3 +116,14 @@ Latest validation: TypeScript build passed; all 160 tests passed, including hist
 The dashboard app could not be authenticated for an end-to-end live read from the separate browser tab, and the Railway console disconnected during a second portfolio-state query. Do not claim the full entry gate has passed without checking the current operations alerts, including any other blockers. If this happens again, inspect `fundingRecovery.reason` and `portfolio.uncertainReason`; this correction exposes the specific cause and retries without manually clearing the ledger.
 
 Mobile table presentation was updated after the funding fix: primary tables with detail dialogs render as labeled cards under 640px; other comparison tables retain a horizontal scroll area. Run `node --check web/app.js` and the project tests after UI changes.
+
+
+## Seven-day retention and dashboard abort handling — 12 November 2026
+
+The signed-in Railway overview was observed with the demo worker running, heartbeat 3 seconds old, zero open positions, 30 closed demo trades, and no current operational alerts. Displayed portfolio value was 4.7547 USDT against the 5 USDT paper seed; this is simulated performance. The current dashboard connection had failed and displayed “The user aborted a request.” Railway showed the API/dashboard maintenance banner. The same overview reported 746.5 MB / 5 GB used, 434.7 MB backups, 46.8 MB/day estimated net growth, and no raw replay inputs removed in its last batch. These are observations at that check, not a guarantee of future service.
+
+The browser state poll had a 10-second deadline and printed the raw exception. It now allows 20 seconds and presents a clear timeout/interruption message while automatically retrying. This does not change scanner logic. The abort can still occur if the browser, network or API response is interrupted; it means the displayed snapshot may be stale, not that a trade was executed or that the worker stopped. Check the heartbeat timestamp and market-data status.
+
+All eligible disposable raw research evidence now has a seven-day age limit: replay candle inputs, sampled order books and exact deterministic engine snapshots. Detailed scanner decisions older than seven days are compressed into durable coin/side/reason/condition counts. Replay reports, execution ledger events (entries, closes, fees and funding), closed outcomes, active portfolio state and learned-policy summaries are retained. Cleanup remains bounded and requires a successful verified backup less than 26 hours old; it does not run if backup safety cannot be established. Freed SQLite pages are reusable but may not reduce the visible volume immediately. This preserves summarized experience, not the ability to reproduce every expired replay byte-for-byte.
+
+Validation and cloud status for this retention/abort change must be checked before claiming it is active. Source edits alone do not update Railway.

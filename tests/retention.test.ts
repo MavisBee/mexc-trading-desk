@@ -20,12 +20,14 @@ test('retention requires verified backup and only expires raw replay inputs',()=
  }finally{s.close();}
 });
 
-test('storage pressure expires older raw inputs earlier without deleting reports',()=>{
+test('raw replay inputs expire after seven days without storage pressure',()=>{
  const s=new Store(':memory:'),now=Date.now();try{
  s.db.exec('CREATE TABLE replay_runs(id TEXT PRIMARY KEY,time TEXT,report TEXT,candles TEXT)');
  s.db.prepare('INSERT INTO replay_runs VALUES(?,?,?,?)').run('week-old',new Date(now-8*86400000).toISOString(),'{}','[1]');
- s.put('verifiedBackup',{status:'verified',time:now});assert.equal(retainResearch(s,now).expired,0);
- s.put('storageHealth',{researchPaused:true});assert.equal(retainResearch(s,now).expired,1);
- assert.equal(s.db.prepare('SELECT count(*) AS n FROM replay_runs').get()?.n,1);
+ s.db.prepare('INSERT INTO replay_runs VALUES(?,?,?,?)').run('recent',new Date(now-6*86400000).toISOString(),'{}','[2]');
+ s.put('verifiedBackup',{status:'verified',time:now});assert.equal(retainResearch(s,now).expired,1);
+ assert.equal(s.db.prepare("SELECT candles FROM replay_runs WHERE id='week-old'").get()?.candles,'[]');
+ assert.equal(s.db.prepare("SELECT report FROM replay_runs WHERE id='week-old'").get()?.report,'{}');
+ assert.equal(s.db.prepare("SELECT candles FROM replay_runs WHERE id='recent'").get()?.candles,'[2]');
  }finally{s.close();}
 });

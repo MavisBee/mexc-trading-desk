@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 export function compactDecisions(store:Store,now=Date.now()){
  const backup=store.get<any>('verifiedBackup');if(backup?.status!=='verified'||now-backup.time>26*3600000)return 0;
  const bytes=Number(store.db.prepare("SELECT coalesce(sum(length(CAST(payload AS BLOB))),0) AS n FROM events WHERE kind='fleet_decision'").get()!.n);
- const days=bytes>64_000_000?7:30;
+ const days=7;
  const rows=store.db.prepare("SELECT id,time,payload FROM events WHERE kind='fleet_decision' AND time < ? ORDER BY id LIMIT 100").all(new Date(now-days*86400000).toISOString());
  store.db.exec('CREATE TABLE IF NOT EXISTS archived_decisions(id TEXT PRIMARY KEY,detail TEXT,count INTEGER,first TEXT,last TEXT)');
  store.transaction(()=>{for(const row of rows){const p=JSON.parse(String(row.payload));
@@ -11,7 +11,7 @@ export function compactDecisions(store:Store,now=Date.now()){
   const id=createHash('sha256').update(detail).digest('hex');
   store.db.prepare('INSERT INTO archived_decisions VALUES(?,?,1,?,?) ON CONFLICT(id) DO UPDATE SET count=count+1,first=min(first,excluded.first),last=max(last,excluded.last)').run(id,detail,row.time,row.time);
   store.db.prepare("DELETE FROM events WHERE id=? AND kind='fleet_decision'").run(row.id);
- }store.put('decisionCompaction',{time:now,removed:rows.length,bytesBefore:bytes,budget:64_000_000,rawDays:days,note:'Old decision detail summarized by coin, side, reasons and condition. Executed trades and strategy outcomes are never selected.'});});
+ }store.put('decisionCompaction',{time:now,removed:rows.length,bytesBefore:bytes,budget:64_000_000,rawDays:days,note:'Decision detail older than seven days is summarized by coin, side, reasons and condition. Executed trades and strategy outcomes are never selected.'});});
  return rows.length;
 }
 export function storageTrend(store:Store,current:{time:number;totalBytes:number;limitBytes:number}){
@@ -27,10 +27,14 @@ export function boundEvidence(store:Store,now=Date.now()){
  for(const [table,column,budget] of [['observed_books','book',64_000_000],['engine_evidence','input',128_000_000]] as const){
   if(!store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table))continue;
   let bytes=Number(store.db.prepare(`SELECT coalesce(sum(length(CAST(${column} AS BLOB))),0) AS n FROM ${table}`).get()!.n),removed=0;
-  if(bytes>budget){const rows=store.db.prepare(`SELECT id,length(CAST(${column} AS BLOB)) AS n FROM ${table} ORDER BY id LIMIT 100`).all();store.transaction(()=>{for(const row of rows){if(bytes<=budget)break;store.db.prepare(`DELETE FROM ${table} WHERE id=?`).run(row.id);bytes-=Number(row.n);removed++;}});}
-  categories.push({category:table,bytes,budget,removed});
+  const cutoff=now-7*86400000;
+  const expired=store.db.prepare(`SELECT id,length(CAST(${column} AS BLOB)) AS n FROM ${table} WHERE time < ? ORDER BY time,id LIMIT 250`).all(cutoff);
+  store.transaction(()=>{for(const row of expired){store.db.prepare(`DELETE FROM ${table} WHERE id=?`).run(row.id);bytes-=Number(row.n);removed++;}
+   if(bytes>budget){const rows=store.db.prepare(`SELECT id,length(CAST(${column} AS BLOB)) AS n FROM ${table} ORDER BY id LIMIT 250`).all();for(const row of rows){if(bytes<=budget)break;store.db.prepare(`DELETE FROM ${table} WHERE id=?`).run(row.id);bytes-=Number(row.n);removed++;}}
+  });
+  categories.push({category:table,bytes,budget,removed,expired:expired.length,rawDays:7});
  }
- store.put('storageCategories',{time:now,categories,note:'Raw payload budgets; physical SQLite pages and indexes may be larger. Cleanup is batched.'});
+ store.put('storageCategories',{time:now,categories,note:'Observed books and exact engine snapshots older than seven days are deleted in bounded batches; payload budgets remain in force. Trade ledger and learned summaries are preserved.'});
 }
 /** Compacts observations only. Trades, fees, funding and strategy outcomes are never selected. */
 export function compactEquity(store:Store,now=Date.now()){

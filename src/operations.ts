@@ -48,7 +48,7 @@ export async function verifiedBackup(store:Store,dir='data',now=Date.now()){
 }
 export async function maintainOperations(store:Store,dir='data',now=Date.now()){
  const usage=storageHealth(dir);store.put('storageHealth',usage);storageTrend(store,usage);
- if(now-(store.get<any>('storageCategories')?.time??0)>3600000)boundEvidence(store,now);
+ if(now-(store.get<any>('storageCategories')?.time??0)>60000)boundEvidence(store,now);
  retainResearch(store,now);
  if(now-(store.get<any>('equityCompaction')?.time??0)>3600000){compactEquity(store,now);compactDecisions(store,now);}
  const drill=store.get<any>('executionDrill');if(!drill||now-drill.time>86400000)store.put('executionDrill',await executionDrill(now));

@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {Store} from '../src/storage';
-import {compactEquity,compactDecisions,storageTrend} from '../src/storage-maintenance';
+import {compactEquity,compactDecisions,storageTrend,boundEvidence} from '../src/storage-maintenance';
 import {profitCalendar} from '../src/calendar';
 import {countDecision} from '../src/decision-summary';
 test('decision cleanup requires backup and preserves recent decisions and losing trades',()=>{
@@ -17,6 +17,20 @@ test('decision cleanup requires backup and preserves recent decisions and losing
  assert.equal(s.db.prepare("SELECT count(*) AS n FROM events WHERE kind='fleet_close'").get()?.n,1);
  assert.equal(s.db.prepare("SELECT count(*) AS n FROM events WHERE kind='fleet_decision'").get()?.n,1);
  assert.equal(compactDecisions(s,now),0);
+ }finally{s.close();}
+});
+test('seven-day evidence cleanup keeps the trade ledger and recent raw evidence',()=>{
+ const s=new Store(':memory:'),now=Date.now();try{
+ s.db.exec('CREATE TABLE observed_books(id INTEGER PRIMARY KEY,market TEXT,time INTEGER,received INTEGER,source TEXT,book TEXT);CREATE TABLE engine_evidence(id INTEGER PRIMARY KEY,time INTEGER,version TEXT,operation TEXT,input TEXT,expected TEXT)');
+ s.db.prepare('INSERT INTO observed_books VALUES(1,?,?,?,?,?)').run('spot:OLD',now-8*86400000,now,'REST','{}');
+ s.db.prepare('INSERT INTO observed_books VALUES(2,?,?,?,?,?)').run('spot:NEW',now-6*86400000,now,'REST','{}');
+ s.db.prepare('INSERT INTO engine_evidence VALUES(1,?,?,?,?,?)').run(now-8*86400000,'v1','evaluate','{}','hash');
+ s.db.prepare('INSERT INTO engine_evidence VALUES(2,?,?,?,?,?)').run(now-6*86400000,'v1','evaluate','{}','hash');
+ s.put('verifiedBackup',{status:'verified',time:now});s.event('fleet_close',{pnl:-0.2});boundEvidence(s,now);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM observed_books').get()?.n,1);
+ assert.equal(s.db.prepare('SELECT count(*) n FROM engine_evidence').get()?.n,1);
+ assert.equal(s.db.prepare("SELECT count(*) n FROM events WHERE kind='fleet_close'").get()?.n,1);
+ assert.deepEqual(s.get<any>('storageCategories').categories.map((c:any)=>c.expired),[1,1]);
  }finally{s.close();}
 });
 test('equity compaction preserves calendar totals, counts, gaps and all trades',()=>{
