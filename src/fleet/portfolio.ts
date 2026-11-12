@@ -5,7 +5,7 @@ import {randomUUID} from 'node:crypto';
 import {assessAccountRisk,type AccountRiskState} from '../risk/account-wide';
 import {riskDay} from '../risk/daily';
 import type {Candidate,Market,Observation,Position,Side} from './types';
-export interface FleetPortfolio {entryDays?:Record<string,number>;seed:number;started:number;wallets:{spot:number;futures:number};positions:Position[];risk?:AccountRiskState;entered:string[];fees:number;funding:number;closed:number;wins:number;realized:number;uncertain:boolean;}
+export interface FleetPortfolio {entryDays?:Record<string,number>;seed:number;started:number;wallets:{spot:number;futures:number};positions:Position[];risk?:AccountRiskState;entered:string[];fees:number;funding:number;closed:number;wins:number;realized:number;uncertain:boolean;uncertainReason?:string;}
 export const newPortfolio=(seed:number,now=Date.now()):FleetPortfolio=>{
  if(!Number.isFinite(seed)||seed<=0)throw Error('Invalid seed');return {entryDays:{},seed,started:now,wallets:{spot:seed,futures:0},positions:[],entered:[],fees:0,funding:0,closed:0,wins:0,realized:0,uncertain:false};
 };
@@ -70,9 +70,9 @@ function openWithLimit(s:FleetPortfolio,c:Candidate,marks:Map<string,Observation
 }
 export function updateFunding(s:FleetPortfolio,p:Position,o:Observation,now:number){
  if(p.market.venue!=='futures')return 0;
- if(!p.fundingNext||p.fundingRate===undefined||!p.fundingCycle||!o.funding){s.uncertain=true;return 0;}
+ if(!p.fundingNext||p.fundingRate===undefined||!p.fundingCycle||!o.funding){s.uncertain=true;s.uncertainReason='Funding schedule missing while a futures position was open';return 0;}
  let charged=0;if(now>=p.fundingNext){
-  if(now-p.fundingNext>120000||o.funding.next<=p.fundingNext){s.uncertain=true;return 0;}
+  if(now-p.fundingNext>120000||o.funding.next<=p.fundingNext){s.uncertain=true;s.uncertainReason='Funding settlement timing could not be confirmed from observed data';return 0;}
   // Estimate from the last observed rate; never label this actual exchange settlement.
   charged=p.qty*o.price*p.fundingRate*(p.side==='long'?1:-1);s.wallets.futures-=charged;s.funding+=charged;p.funding+=charged;
  }
@@ -102,7 +102,7 @@ export function closePosition(s:FleetPortfolio,p:Position,o:Observation,reason:s
  const fill=simulateFill(o,p.qty,p.side==='short'),ratio=fill.qty/p.qty,margin=p.margin*ratio,leverage=p.leverage??1,entry=p.entry,entryFee=p.entryFee*ratio,funding=p.funding*ratio;
  const pnl=(fill.price-p.entry)*fill.qty*(p.side==='long'?1:-1)-fill.fee-entryFee-funding;
  s.wallets[p.market.venue]+=p.market.venue==='spot'?fill.notional-fill.fee:p.margin*ratio+(fill.price-p.entry)*fill.qty*(p.side==='long'?1:-1)-fill.fee;
- s.fees+=fill.fee;s.realized+=pnl;if((p.leverage??1)>1&&s.wallets.futures<0)s.uncertain=true;
+ s.fees+=fill.fee;s.realized+=pnl;if((p.leverage??1)>1&&s.wallets.futures<0){s.uncertain=true;s.uncertainReason='Paper futures cash became negative after closing a leveraged position';}
  if(fill.partial){p.partialPnl=(p.partialPnl??0)+pnl;p.qty-=fill.qty;p.margin*=1-ratio;p.entryFee-=entryFee;p.funding-=funding;p.exitReason=reason;}
  else{s.positions=s.positions.filter(x=>x.id!==p.id);s.closed++;if(pnl+(p.partialPnl??0)>0)s.wins++;}
  return {positionId:p.id,positionPnl:fill.partial?undefined:pnl+(p.partialPnl??0),symbol:p.market.symbol,worker:p.worker,venue:p.market.venue,side:p.side,regime:p.regime,strategyVersion:p.strategyVersion,leverage,margin,entry,entryNotional:entry*fill.qty,reason,pnl,...fill};
